@@ -49,6 +49,19 @@ class FleetAPITests(unittest.TestCase):
         self.assertEqual(snapshot["missions"], [])
         self.assertEqual(snapshot["events"][0]["kind"], "ROBOT_REGISTERED")
 
+    def test_metrics_endpoint(self):
+        self.fleet.submit(2, 0, "metrics-test")
+        self.fleet.tick()
+        with urlopen(self.base_url + "/metrics", timeout=5) as response:
+            metrics = response.read().decode("utf-8")
+            self.assertEqual(response.status, 200)
+            self.assertEqual(response.headers.get_content_type(), "text/plain")
+            self.assertEqual(response.headers.get_param("version"), "0.0.4")
+        self.assertIn('fleet_robots{state="online"} 1\n', metrics)
+        self.assertIn('fleet_missions{status="assigned"} 1\n', metrics)
+        self.assertIn('fleet_missions{status="queued"} 0\n', metrics)
+        self.assertIn('# TYPE fleet_robot_battery_percent gauge', metrics)
+
     def test_submit_and_read_shared_mission_state(self):
         status, mission, headers = self.request("/missions", {
             "mission_id": "delivery-001", "x": 2, "y": 0,

@@ -120,10 +120,11 @@ def main():
         # Optional local HTTP API runs beside ROS callbacks in the same process.
         http_port = int(os.environ.get("FLEET_HTTP_PORT", "0"))
         if http_port != 0:
-            http_server = FleetHTTPServer(node.fleet, port=http_port)
+            http_host = os.environ.get("FLEET_HTTP_HOST", "127.0.0.1")
+            http_server = FleetHTTPServer(node.fleet, port=http_port, host=http_host)
             http_thread = Thread(target=http_server.serve_forever, daemon=True)
             http_thread.start()
-            node.get_logger().info(f"Fleet API listening on http://127.0.0.1:{http_port}")
+            node.get_logger().info(f"Fleet API listening on http://{http_host}:{http_port}")
         rclpy.spin(node)
     except (KeyboardInterrupt, ExternalShutdownException):
         pass

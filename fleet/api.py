@@ -8,6 +8,7 @@ import sqlite3
 from urllib.parse import quote, unquote, urlsplit
 
 from fleet.core import MissionConflictError
+from fleet.metrics import render_metrics
 
 
 DASHBOARD_DIRECTORY = Path(__file__).with_name("dashboard")
@@ -48,7 +49,14 @@ class FleetRequestHandler(BaseHTTPRequestHandler):
 
         # snapshot() reads a consistent copy while holding the fleet lock.
         snapshot = self.server.fleet.snapshot()
-        if path == "/fleet":
+        if path == "/metrics":
+            body = render_metrics(snapshot).encode("utf-8")
+            self.send_response(HTTPStatus.OK)
+            self.send_header("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+        elif path == "/fleet":
             self.send_json(HTTPStatus.OK, snapshot)
         elif path == "/robots":
             self.send_json(HTTPStatus.OK, snapshot["robots"])
@@ -115,7 +123,7 @@ class FleetHTTPServer(ThreadingHTTPServer):
 
     daemon_threads = True
 
-    def __init__(self, fleet, port=8000):
+    def __init__(self, fleet, port=8000, host="127.0.0.1"):
         self.fleet = fleet
-        # Local-only for this prototype: no authentication is implemented yet.
-        super().__init__(("127.0.0.1", port), FleetRequestHandler)
+        # Loopback by default; Compose can opt into a container-network listener.
+        super().__init__((host, port), FleetRequestHandler)

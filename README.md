@@ -2,7 +2,36 @@
 
 [![CI](https://github.com/yaminipriyakodeboyina/robotics-fleet-platform/actions/workflows/ci.yml/badge.svg)](https://github.com/yaminipriyakodeboyina/robotics-fleet-platform/actions/workflows/ci.yml)
 
-A Python prototype of a fault-tolerant, thread-safe robotics fleet control plane with a deterministic, two-dimensional robot simulator and a distributed ROS 2 transport. The control plane schedules work across a fleet, monitors robot health, and automatically reassigns incomplete missions when a robot disconnects.
+A robotics fleet control plane built with Python, ROS 2 Jazzy, SQLite, and Docker. It coordinates simulated mobile robots, schedules missions, monitors connectivity, and recovers unfinished work when either a robot or the controller fails. A REST API and live operations dashboard expose the same authoritative fleet state.
+
+![Live fleet operations dashboard showing robot locations, health, and mission dispatch](docs/evidence/fleet-overview.png)
+
+**[Watch the recorded live robot-failover demo (41 seconds)](docs/evidence/live-failover.gif)** · [Architecture](#architecture) · [Persistence and testing guide](docs/persistence-testing.md) · [CI](https://github.com/yaminipriyakodeboyina/robotics-fleet-platform/actions)
+
+## Quick start
+
+From the repository root, run the deterministic mission-failover demo with Python 3.9+ (no dependencies or ROS installation):
+
+```bash
+python3 -m fleet.demo
+```
+
+For the full ROS 2 deployment with dashboard, API, metrics, and a persistent database, use Docker Compose:
+
+```bash
+docker compose up
+```
+
+Open `http://127.0.0.1:8000/`, select a destination on the map, and submit a mission. To browse operational metrics, run `curl http://127.0.0.1:8000/metrics`. Stop the stack with `docker compose down` (without `-v` to preserve the database). The Compose configuration is newly added; the equivalent ROS 2 container launch and named-volume recovery have been verified manually, but the Compose launch itself still needs a host smoke test. If port 8000 is already forwarded by VS Code, use `FLEET_HOST_PORT=8001 docker compose up` and open `http://127.0.0.1:8001/`. The Compose-managed named volume is project-scoped and separate from the manual `fleet-data` volume.
+
+## Verified engineering outcomes
+
+| Scenario | Result |
+| --- | --- |
+| Robot process killed during an active mission | Heartbeat timeout, requeue, reassignment, and successful completion on attempt 2. [Demo evidence](docs/evidence/live-failover.gif) |
+| Controller killed with SIGKILL | Completed work retained; interrupted work recovered from SQLite and completed on attempt 2. [Integration transcript](docs/evidence/sqlite-recovery.txt) |
+| Original Docker container removed | New container restored the same completed mission from the mounted volume without resubmission. [Docker transcript](docs/evidence/docker-volume-persistence.txt) |
+| Automated tests | [24 Python tests pass locally](docs/evidence/metrics-tests.txt), and both ROS 2 integration tests passed in Docker and [GitHub Actions](https://github.com/yaminipriyakodeboyina/robotics-fleet-platform/actions/runs/52937619745). The linked hosted run predates the metrics and Compose additions. |
 
 ## Features
 
@@ -17,6 +46,7 @@ A Python prototype of a fault-tolerant, thread-safe robotics fleet control plane
 - Optional local REST API for mission submission, fleet state, and health checks
 - Browser-based fleet map, robot health, mission dispatch, and recent controller events
 - Optional SQLite persistence for robot telemetry, missions, and event history, with controller restart recovery
+- Prometheus-compatible metrics for robot availability, battery, heartbeat age, missions, and reassignments
 
 ## Architecture
 
@@ -42,6 +72,7 @@ flowchart LR
         API <--> Fleet
         Adapter <--> Fleet
     end
+    Monitor["Metrics scraper"] -->|GET /metrics| API
     Fleet <-->|"Atomic writes and startup recovery"| DB[(Optional SQLite database)]
     subgraph Sim[Independent simulated ROS 2 robot nodes]
         R1[Robot 1]
@@ -55,6 +86,17 @@ flowchart LR
 The diagram shows the distributed deployment with the optional browser dashboard, API, and SQLite storage enabled. The deterministic local simulator uses the same `Fleet` control plane directly, without ROS 2, HTTP, or a database.
 
 ### Engineering decisions
+
+The mission lifecycle is intentionally small: a queued mission becomes assigned to an eligible robot, then completes only on a matching assignment attempt. Robot timeout or controller restart returns interrupted work to the queue.
+
+```mermaid
+stateDiagram-v2
+    [*] --> QUEUED: submit mission
+    QUEUED --> ASSIGNED: select robot; attempt += 1
+    ASSIGNED --> COMPLETED: matching completion
+    ASSIGNED --> QUEUED: robot timeout or controller restart
+    COMPLETED --> [*]
+```
 
 | Challenge | Approach |
 | --- | --- |
@@ -298,6 +340,7 @@ The API binds to `127.0.0.1` inside the container and is disabled by default whe
 | --- | --- | --- |
 | GET | `/` | Fleet operations dashboard |
 | GET | `/health` | HTTP service liveness |
+| GET | `/metrics` | Prometheus-compatible fleet gauges |
 | GET | `/fleet` | Consistent snapshot of robots, missions, and recent events |
 | GET | `/robots` | Robot positions, battery, and connection status |
 | GET | `/missions` | List missions |
@@ -333,6 +376,22 @@ GET /missions/api-delivery-001
 The controller logged the assignment to robot-1, received its completion report over ROS 2, and marked the same HTTP-submitted mission complete. The `/robots` endpoint also returned all three registered robots as connected.
 
 The HTTP adapter uses Python's standard library without additional dependencies. It is intended only for local development: it does not implement authentication or TLS. It shares the controller's optional SQLite persistence. If a database write fails, mission submission returns `503 Service Unavailable`; callers should retry with the same mission ID. `/health` reports HTTP service liveness, not database readiness. Automated HTTP tests exercise real requests against a shared `Fleet` instance, including persistence and error handling; the original combined HTTP and ROS 2 mission flow was verified manually in Docker.
+
+### Operational metrics
+
+`GET /metrics` serves Prometheus text exposition format 0.0.4 without an additional dependency. The metrics read a consistent fleet snapshot under the fleet lock; they do not modify the scheduler.
+
+| Metric | Meaning |
+| --- | --- |
+| `fleet_robots{state}` | Count of online or offline robots |
+| `fleet_missions{status}` | Count of queued, assigned, or completed missions |
+| `fleet_missions_reassigned` | Count of missions assigned more than once |
+| `fleet_robot_battery_percent{robot_id}` | Last reported battery percentage |
+| `fleet_robot_heartbeat_age_seconds{robot_id}` | Time since the last heartbeat in this controller lifetime; omitted until a recovered robot sends fresh telemetry |
+
+All are gauges derived from current state. No mission ID labels are exported, so each mission does not create a new monitoring time series. Per-robot series still increase with the number of robots. These metrics can be scraped by a Prometheus-compatible collector; a collector, alert rules, and Grafana deployment are not included. The endpoint and its changing values during deterministic failover are covered by Python tests.
+
+When launching manually, the API binds to `127.0.0.1` by default. `FLEET_HTTP_HOST` can explicitly set another listen address. Compose sets `0.0.0.0` inside the container and maps the host port to `127.0.0.1` for local development. Do not expose this unauthenticated prototype to untrusted networks.
 
 ## Live fleet dashboard
 
@@ -385,6 +444,34 @@ Set `FLEET_DB_PATH` to enable file-backed persistence in the ROS 2 controller. I
 | `robots` | Robot ID (primary key), last reported x/y coordinates, battery, UTC heartbeat time |
 | `missions` | Mission ID (primary key), target x/y, status, assigned robot ID (nullable foreign key), attempt counter |
 | `events` | Increasing event ID, event kind, UTC timestamp, JSON details |
+
+```mermaid
+erDiagram
+    robots |o--o{ missions : "assigned to"
+    robots {
+        TEXT robot_id PK
+        REAL x
+        REAL y
+        REAL battery
+        TEXT last_seen_at
+    }
+    missions {
+        TEXT mission_id PK
+        REAL x
+        REAL y
+        TEXT status
+        TEXT robot_id FK "nullable while queued"
+        INTEGER attempt
+    }
+    events {
+        INTEGER event_id PK
+        TEXT kind
+        TEXT timestamp_utc
+        TEXT details "JSON"
+    }
+```
+
+The [actual SQLite schema](fleet/schema.sql) includes battery, status, attempt, and assignment constraints. The events table is append-only history; its JSON details can contain mission and robot identifiers, but these are not relational foreign keys. Connection state is intentionally not persisted as an authoritative flag: the controller requires fresh robot heartbeats after restart.
 
 Robot and mission updates use UPSERT. The controller's mutation context holds the fleet lock across the modification and SQLite transaction. It only writes changed rows and new events, restoring an in-memory backup if a write fails. The database retains the full event history while `GET /fleet` returns the latest 100 events. The dashboard displays local wall-clock time for persisted events.
 
@@ -536,8 +623,10 @@ The `ros2-integration` CI job runs both tests inside `ros:jazzy-ros-base`, indep
 | `fleet/ros2_controller.py` | ROS 2 adapter for mission submission, telemetry, command publishing, and completion handling |
 | `fleet/ros2_robot.py` | ROS 2 robot node with configurable identity and position, motion, heartbeat, and completion reporting |
 | `fleet/api.py` | Local HTTP endpoints sharing the controller's thread-safe fleet state |
+| `fleet/metrics.py` | Prometheus-compatible operational metrics from a consistent snapshot |
 | `fleet/dashboard/` | Browser dashboard, canvas map, and REST API client |
 | `launch/fleet.launch.py` | One-command startup of the fleet controller and three independent robot processes |
+| `compose.yaml` | ROS 2 fleet, localhost dashboard and API, and project-scoped named database volume |
 | `tests/` | Fleet, simulation, HTTP API, storage, and persistence recovery tests |
 | `tests/ros2_integration.py` | ROS 2 end-to-end mission completion, robot failover, and controller recovery tests |
 
@@ -556,3 +645,5 @@ The current implementation supports both a deterministic in-process simulation a
 - [x] SQLite persistence and restart recovery implemented and verified with Python tests
 - [x] ROS 2 controller crash recovery verified end to end in Docker
 - [x] Docker named-volume persistence across container recreation verified with the original completed mission restored through REST
+- [x] Operational metrics endpoint implemented and covered by automated tests
+- [ ] Docker Compose launch smoke test
