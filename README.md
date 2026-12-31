@@ -262,7 +262,41 @@ For IDE navigation in a VS Code window attached to the Jazzy container, select `
 python3 -m unittest discover -s tests -v
 ```
 
-The CI workflow runs the transport-independent unit tests and local failover demo on pushes and pull requests targeting `main`, using Python 3.12 and 3.14. Python 3.9 is not part of the CI matrix because it is unavailable on the current hosted Ubuntu runner. The ROS 2 integration has been verified manually; an automated ROS 2 integration test is a planned milestone.
+The CI workflow runs the transport-independent unit tests and local failover demo on pushes and pull requests targeting `main`, using Python 3.12 and 3.14. Python 3.9 is not part of the CI matrix because it is unavailable on the current hosted Ubuntu runner.
+
+### ROS 2 end-to-end integration test
+
+From `/workspace` inside the ROS 2 Jazzy Docker container, run:
+
+```bash
+source /opt/ros/jazzy/setup.bash
+ROS_DOMAIN_ID=42 python3 tests/ros2_integration.py
+```
+
+The test runs the actual `ros2 launch launch/fleet.launch.py` command to start the controller and three robot processes, waits for all robots to register, submits a mission over the real ROS 2 topic, and checks that it completes. It then submits a second mission, stops robot-2 after it receives an assignment, and verifies the controller detects the missed heartbeats and reassigns the mission to robot-1 for completion on attempt 2. It uses the PID reported by the launcher and checks Linux `/proc` to verify the process identity and parent before stopping only the intended robot.
+
+The test uses a separate ROS domain (42 by default) to avoid interference with the standard demo on domain 0. It waits for actual log messages and subscriber discovery with bounded timeouts, captures diagnostic logs on failure, and shuts down the remaining processes in a `finally` block. It verifies the controller's logged mission state, not a direct database or status API. The script is run separately from the regular unit tests because it requires ROS 2.
+
+**Verified launch-based integration test output** (ROS 2 Jazzy Docker run):
+
+```text
+PASS: robot-1: ONLINE
+PASS: robot-2: ONLINE
+PASS: robot-3: ONLINE
+PASS: integration-delivery: ASSIGNED, robot=robot-1, attempt=1
+PASS: integration-delivery: COMPLETED, robot=robot-1, attempt=1
+PASS: integration-failover: ASSIGNED, robot=robot-2, attempt=1
+Injected failure: robot-2 process stopped (pid=70145)
+PASS: robot-2: OFFLINE
+PASS: integration-failover: ASSIGNED, robot=robot-1, attempt=2
+PASS: integration-failover: COMPLETED, robot=robot-1, attempt=2
+ok
+
+Ran 1 test in 33.955s
+OK
+```
+
+The `ros2-integration` CI job runs this same test inside `ros:jazzy-ros-base`, independently of the Python unit-test matrix, on pushes and pull requests targeting `main`. The container-based test has passed locally; the first hosted CI run is pending.
 
 ## Project structure
 
@@ -275,6 +309,7 @@ The CI workflow runs the transport-independent unit tests and local failover dem
 | `fleet/ros2_robot.py` | ROS 2 robot node with configurable identity and position, motion, heartbeat, and completion reporting |
 | `launch/fleet.launch.py` | One-command startup of the fleet controller and three independent robot processes |
 | `tests/` | Fleet and simulation unit tests |
+| `tests/ros2_integration.py` | ROS 2 end-to-end mission completion and failover test |
 
 ## Scope and roadmap
 
@@ -284,6 +319,7 @@ The current implementation supports both a deterministic in-process simulation a
 - [x] ROS 2 communication using independent fleet controller and robot nodes
 - [x] Mission completion and automatic robot failover verified across ROS 2 processes
 - [x] One-command ROS 2 fleet launch and clean shutdown verified in Docker
-- [ ] Automated ROS 2 integration tests
+- [x] Automated ROS 2 launch-based mission completion and failover test verified in Docker
+- [ ] ROS 2 integration job configured in GitHub Actions; verify first hosted run
 - [ ] REST API for mission management and fleet health
 - [ ] Live fleet visualization and persistent storage

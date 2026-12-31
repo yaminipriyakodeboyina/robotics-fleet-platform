@@ -27,3 +27,20 @@ jobs:
         run: python -m unittest discover -s tests -v
       - name: Verify mission failover demo
         run: python -m fleet.demo
+
+  ros2-integration:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    container:
+      image: ros:jazzy-ros-base
+    env:
+      ROS_DOMAIN_ID: '42'
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Verify ROS 2 mission completion and failover
+        shell: bash
+        run: |
+          source /opt/ros/jazzy/setup.bash
+          python3 tests/ros2_integration.py
