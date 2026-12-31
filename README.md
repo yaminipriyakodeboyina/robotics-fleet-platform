@@ -16,6 +16,7 @@ A Python prototype of a fault-tolerant, thread-safe robotics fleet control plane
 - Runtime mission failover demonstrated across three simulated robot processes
 - Optional local REST API for mission submission, fleet state, and health checks
 - Browser-based fleet map, robot health, mission dispatch, and recent controller events
+- Optional SQLite persistence for robot telemetry, missions, and event history, with controller restart recovery
 
 ## Architecture
 
@@ -41,6 +42,7 @@ flowchart LR
         API <--> Fleet
         Adapter <--> Fleet
     end
+    Fleet <-->|"Atomic writes and startup recovery"| DB[(Optional SQLite database)]
     subgraph Sim[Independent simulated ROS 2 robot nodes]
         R1[Robot 1]
         R2[Robot 2]
@@ -50,7 +52,7 @@ flowchart LR
     Adapter -->|ROS 2 mission commands| Sim
 ```
 
-The diagram shows the distributed deployment with the optional browser dashboard and API enabled. The deterministic local simulator uses the same `Fleet` control plane directly, without ROS 2 or HTTP.
+The diagram shows the distributed deployment with the optional browser dashboard, API, and SQLite storage enabled. The deterministic local simulator uses the same `Fleet` control plane directly, without ROS 2, HTTP, or a database.
 
 ### Engineering decisions
 
@@ -63,6 +65,8 @@ The diagram shows the distributed deployment with the optional browser dashboard
 | Stale completions | Each assignment increments an attempt identifier; completions must match the current robot, mission, and attempt. |
 | Reproducible testing | An injectable monotonic clock lets tests advance virtual time without sleeping. |
 | Controller disconnection | Robot nodes stop advancing their simulated position if command updates are missing for three seconds. |
+| Controller restart | SQLite saves changed robot and mission rows and appends new events in a transaction; interrupted missions return to the queue and robots require fresh heartbeats. |
+| Database write failure | Restore the previous in-memory state under the fleet lock; do not publish commands from a failed scheduler update. |
 
 ## Run locally
 
@@ -123,6 +127,7 @@ flowchart LR
         Controller <--> Core
         API <--> Core
     end
+    Core <-->|"Transactional state and events; restore on startup"| DB[(Optional SQLite database)]
     subgraph Robots[Independent ROS 2 robot processes]
         R1[Robot 1]
         R2[Robot 2]
@@ -327,7 +332,7 @@ GET /missions/api-delivery-001
 
 The controller logged the assignment to robot-1, received its completion report over ROS 2, and marked the same HTTP-submitted mission complete. The `/robots` endpoint also returned all three registered robots as connected.
 
-The HTTP adapter uses Python's standard library without additional dependencies. It is intended only for local development: it does not implement authentication, TLS, or persistence. Four automated HTTP tests exercise real requests against a shared `Fleet` instance; the combined HTTP and ROS 2 mission flow was also verified manually in Docker.
+The HTTP adapter uses Python's standard library without additional dependencies. It is intended only for local development: it does not implement authentication or TLS. It shares the controller's optional SQLite persistence. If a database write fails, mission submission returns `503 Service Unavailable`; callers should retry with the same mission ID. `/health` reports HTTP service liveness, not database readiness. Automated HTTP tests exercise real requests against a shared `Fleet` instance, including persistence and error handling; the original combined HTTP and ROS 2 mission flow was verified manually in Docker.
 
 ## Live fleet dashboard
 
@@ -371,6 +376,78 @@ The dashboard routes, JavaScript syntax, and browser functionality with the ROS 
 
 ![Mission history and event feed showing robot-2 failure and successful reassignment to robot-3](docs/evidence/mission-failover.png)
 
+## SQLite persistence and controller recovery
+
+Set `FLEET_DB_PATH` to enable file-backed persistence in the ROS 2 controller. If it is unset, the controller continues to use memory only. The schema initializes automatically with `CREATE TABLE IF NOT EXISTS`, so restarting does not erase existing data. No separate database server is required.
+
+| Table | Durable data |
+| --- | --- |
+| `robots` | Robot ID (primary key), last reported x/y coordinates, battery, UTC heartbeat time |
+| `missions` | Mission ID (primary key), target x/y, status, assigned robot ID (nullable foreign key), attempt counter |
+| `events` | Increasing event ID, event kind, UTC timestamp, JSON details |
+
+Robot and mission updates use UPSERT. The controller's mutation context holds the fleet lock across the modification and SQLite transaction. It only writes changed rows and new events, restoring an in-memory backup if a write fails. The database retains the full event history while `GET /fleet` returns the latest 100 events. The dashboard displays local wall-clock time for persisted events.
+
+When restarting the controller, completed and queued missions are restored as-is. Assigned missions are requeued with their previous attempt counter and a `MISSION_REQUEUED` event with `reason: controller_restart`. The next assignment increments the attempt, rejecting stale completion reports. Robots are restored with last-known telemetry but marked offline until a fresh heartbeat arrives. The old monotonic heartbeat clock is deliberately not used across restarts; `last_seen_at` records UTC and `heartbeat_age` is null until a new heartbeat arrives.
+
+### Test a process restart in the existing container
+
+Stop any existing fleet launch with Ctrl+C before running a new one. Inside `/workspace`, run:
+
+```bash
+source /opt/ros/jazzy/setup.bash
+FLEET_DB_PATH=/tmp/fleet.db FLEET_HTTP_PORT=8000 ros2 launch launch/fleet.launch.py
+```
+
+In a second container terminal, submit a short mission (choose a new ID if repeating the demo):
+
+```bash
+curl -i -X POST http://127.0.0.1:8000/missions \
+  -H 'Content-Type: application/json' \
+  -d '{"mission_id":"durable-delivery-001","x":4.0,"y":0.0}'
+curl http://127.0.0.1:8000/missions/durable-delivery-001
+```
+
+Poll until the mission is `COMPLETED`. Then stop the launch with Ctrl+C, restart it with the same `FLEET_DB_PATH`, and query the mission again. It should still be `COMPLETED`, without resubmission. To test interrupted work, submit a new mission with a distant target, wait for `ASSIGNED`, stop the launch before completion, then restart. Its attempt should increment on reassignment, and it should eventually complete. `/tmp/fleet.db` survives a controller restart but not container removal.
+
+### Preserve the database across Docker container recreation
+
+Run these commands on the **host** from the repository root, not inside the existing container. Stop the old fleet launch first to avoid running duplicate robot IDs.
+
+```bash
+docker volume create fleet-data
+docker run -it --rm --name ros2-fleet-persistent \
+  -v "$PWD:/workspace:ro" \
+  --mount type=volume,source=fleet-data,target=/data \
+  -w /workspace ros:jazzy-ros-base bash
+```
+
+Inside the new container:
+
+```bash
+source /opt/ros/jazzy/setup.bash
+FLEET_DB_PATH=/data/fleet.db FLEET_HTTP_PORT=8000 ros2 launch launch/fleet.launch.py
+```
+
+Attach VS Code to `ros2-fleet-persistent` and forward port 8000 as before. To verify container-level persistence, submit and complete a mission, stop the launch, exit the container, rerun the same `docker run` command, and relaunch with `/data/fleet.db`. The named volume remains even though `--rm` removes the container. The mission should remain visible in REST and the dashboard. The new volume is separate from the earlier `/tmp/fleet.db`; it starts empty on its first use.
+
+```bash
+docker volume inspect fleet-data
+```
+
+To query the database from inside the container without installing the SQLite CLI:
+
+```bash
+python3 - <<'PY'
+import sqlite3
+with sqlite3.connect('/data/fleet.db') as db:
+    for row in db.execute('SELECT mission_id, status, robot_id, attempt FROM missions'):
+        print(row)
+PY
+```
+
+This is a single-controller design, not a replicated database or multi-leader scheduler. Storage backups, lifecycle/retention, and migrations are future work. The controller makes a copy of small in-memory registries to support rollback; this and synchronous telemetry writes would need optimization at production fleet scale. Robot processes themselves are simulated and reset their positions if restarted; freshness is established by new telemetry rather than assuming the persisted position is current.
+
 ## Run tests
 
 ```bash
@@ -390,9 +467,25 @@ ROS_DOMAIN_ID=42 python3 tests/ros2_integration.py
 
 The test runs the actual `ros2 launch launch/fleet.launch.py` command to start the controller and three robot processes, waits for all robots to register, submits a mission over the real ROS 2 topic, and checks that it completes. It then submits a second mission, stops robot-2 after it receives an assignment, and verifies the controller detects the missed heartbeats and reassigns the mission to robot-1 for completion on attempt 2. It uses the PID reported by the launcher and checks Linux `/proc` to verify the process identity and parent before stopping only the intended robot.
 
-The test uses a separate ROS domain (42 by default) to avoid interference with the standard demo on domain 0. It waits for actual log messages and subscriber discovery with bounded timeouts, captures diagnostic logs on failure, and shuts down the remaining processes in a `finally` block. It verifies the controller's logged mission state, not a direct database or status API. The script is run separately from the regular unit tests because it requires ROS 2.
+The additional controller-crash test uses a temporary SQLite database, completes a mission, interrupts a second assigned mission by killing the controller, verifies the committed rows on disk, and relaunches the fleet with the same database. It checks that the completed mission is preserved, the interrupted mission completes on attempt 2, and a recovery event is persisted. Both ROS 2 tests passed in 60.532 seconds in the Jazzy Docker environment. The [recorded integration output](docs/evidence/sqlite-recovery.txt) includes both fault-injection scenarios. The Python persistence and API tests can be run without ROS 2.
 
-**Verified launch-based integration test output** (ROS 2 Jazzy Docker run):
+**Verified controller crash recovery output** (December 31, 2026):
+
+```text
+PASS: persist-completed: COMPLETED, robot=robot-1, attempt=1
+PASS: persist-interrupted: ASSIGNED, robot=robot-2, attempt=1
+Injected failure: fleet_controller process stopped (pid=36726)
+PASS: committed mission state survived controller crash
+PASS: persist-completed: COMPLETED, robot=robot-1, attempt=1
+PASS: recovered mission completed on attempt 2; recovery event persisted
+
+Ran 2 tests in 60.532s
+OK
+```
+
+The tests use a separate ROS domain (42 by default) to avoid interference with the standard demo on domain 0. They wait for actual log messages and subscriber discovery with bounded timeouts, capture diagnostic logs on failure, and shut down remaining processes in `finally` blocks. The script is run separately from the regular unit tests because it requires ROS 2.
+
+**Verified original robot-failover integration test output** (ROS 2 Jazzy Docker run, before the controller-crash test was added):
 
 ```text
 PASS: robot-1: ONLINE
@@ -411,13 +504,15 @@ Ran 1 test in 33.955s
 OK
 ```
 
-The `ros2-integration` CI job runs this same test inside `ros:jazzy-ros-base`, independently of the Python unit-test matrix, on pushes and pull requests targeting `main`. All three jobs passed in the [first hosted integration run](https://github.com/yaminipriyakodeboyina/robotics-fleet-platform/actions/runs/52925932263).
+The `ros2-integration` CI job runs both tests inside `ros:jazzy-ros-base`, independently of the Python unit-test matrix, on pushes and pull requests targeting `main`. All three jobs passed in the [first hosted integration run](https://github.com/yaminipriyakodeboyina/robotics-fleet-platform/actions/runs/52925932263) before the persistence test was added.
 
 ## Project structure
 
 | File | Purpose |
 | --- | --- |
 | `fleet/core.py` | Fleet state, scheduling, failure detection, and mission lifecycle |
+| `fleet/schema.sql` | SQLite robot, mission, and event tables |
+| `fleet/storage.py` | Atomic database writes and startup snapshot loading |
 | `fleet/simulator.py` | Virtual clock, robot movement, and telemetry |
 | `fleet/demo.py` | Reproducible mission failover demonstration |
 | `fleet/ros2_controller.py` | ROS 2 adapter for mission submission, telemetry, command publishing, and completion handling |
@@ -425,12 +520,12 @@ The `ros2-integration` CI job runs this same test inside `ros:jazzy-ros-base`, i
 | `fleet/api.py` | Local HTTP endpoints sharing the controller's thread-safe fleet state |
 | `fleet/dashboard/` | Browser dashboard, canvas map, and REST API client |
 | `launch/fleet.launch.py` | One-command startup of the fleet controller and three independent robot processes |
-| `tests/` | Fleet, simulation, and HTTP API tests |
-| `tests/ros2_integration.py` | ROS 2 end-to-end mission completion and failover test |
+| `tests/` | Fleet, simulation, HTTP API, storage, and persistence recovery tests |
+| `tests/ros2_integration.py` | ROS 2 end-to-end mission completion, robot failover, and controller recovery tests |
 
 ## Scope and roadmap
 
-The current implementation supports both a deterministic in-process simulation and a distributed ROS 2 simulation. It does not yet connect to physical robots, implement authenticated message transport, guarantee production-grade motion safety, or provide persistent storage.
+The current implementation supports both a deterministic in-process simulation and a distributed ROS 2 simulation with optional persistent storage. It does not yet connect to physical robots, implement authenticated message transport, guarantee production-grade motion safety, or provide multi-controller high availability.
 
 - [x] Fleet scheduling, heartbeat monitoring, and deterministic failure simulation
 - [x] ROS 2 communication using independent fleet controller and robot nodes
@@ -440,4 +535,6 @@ The current implementation supports both a deterministic in-process simulation a
 - [x] ROS 2 integration job verified in GitHub Actions
 - [x] REST API for mission management and fleet health verified with ROS 2 in Docker
 - [x] Live fleet visualization, mission dispatch, and visible failover verified in browser with ROS 2
-- [ ] Persistent storage
+- [x] SQLite persistence and restart recovery implemented and verified with Python tests
+- [x] ROS 2 controller crash recovery verified end to end in Docker
+- [ ] Docker named-volume persistence across container recreation (volume created; recreation test pending)

@@ -39,7 +39,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - name: Verify ROS 2 mission completion and failover
+      - name: Verify ROS 2 mission completion, failover and controller recovery
         shell: bash
         run: |
           source /opt/ros/jazzy/setup.bash

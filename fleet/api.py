@@ -4,6 +4,7 @@ from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 from pathlib import Path
+import sqlite3
 from urllib.parse import quote, unquote, urlsplit
 
 from fleet.core import MissionConflictError
@@ -93,6 +94,10 @@ class FleetRequestHandler(BaseHTTPRequestHandler):
             mission = self.server.fleet.submit(**request)
         except MissionConflictError as exc:
             self.send_json(HTTPStatus.CONFLICT, {"error": str(exc)})
+            return
+        except sqlite3.Error:
+            self.send_json(HTTPStatus.SERVICE_UNAVAILABLE,
+                           {"error": "mission storage unavailable; retry with the same mission ID"})
             return
         except (ValueError, TypeError, OverflowError) as exc:
             self.send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})

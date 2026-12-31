@@ -143,7 +143,11 @@ function render() {
             event.attempt !== undefined ? `attempt ${event.attempt}` : null].filter(Boolean);
         description.append(el("strong", "", title[0].toUpperCase() + title.slice(1)),
             el("small", "", details.join(" · ")));
-        if (Number.isFinite(event.timestamp)) {
+        if (event.recorded_at) {
+            const time = el("small", "", new Date(event.recorded_at).toLocaleString());
+            time.title = event.recorded_at;
+            description.append(time);
+        } else if (Number.isFinite(event.timestamp)) {
             const time = el("small", "", `Controller t=${event.timestamp.toFixed(1)} s`);
             time.title = "Seconds on the controller's monotonic clock";
             description.append(time);

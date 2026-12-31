@@ -1,11 +1,16 @@
 import json
+from pathlib import Path
+import sqlite3
+from tempfile import TemporaryDirectory
 from threading import Thread
 import unittest
+from unittest.mock import patch
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
 from fleet.api import FleetHTTPServer
 from fleet.core import Fleet
+from fleet.storage import SQLiteStorage
 
 
 class FleetAPITests(unittest.TestCase):
@@ -67,6 +72,26 @@ class FleetAPITests(unittest.TestCase):
         self.assertEqual(self.request("/missions", request)[0], 202)
         self.assertEqual(len(self.fleet.snapshot()["missions"]), 1)
         self.assertEqual(self.request("/missions", dict(request, x=2))[0], 409)
+
+    def test_persisted_http_submission_survives_restart(self):
+        directory = TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        path = Path(directory.name) / "api.db"
+        self.server.fleet = Fleet(storage=SQLiteStorage(path))
+        request = {"mission_id": "durable", "x": 1, "y": 2}
+        self.assertEqual(self.request("/missions", request)[0], 202)
+        self.server.fleet = Fleet(storage=SQLiteStorage(path))
+        self.assertEqual(self.request("/missions/durable")[1]["status"], "QUEUED")
+        self.assertEqual(self.request("/missions", request)[0], 202)
+        self.assertEqual(self.request("/missions", dict(request, x=99))[0], 409)
+        self.assertEqual(len(self.request("/missions")[1]), 1)
+
+    def test_storage_error_returns_service_unavailable(self):
+        with patch.object(self.fleet, "submit", side_effect=sqlite3.OperationalError("injected")):
+            status, payload, _ = self.request("/missions", {"mission_id": "retry", "x": 1, "y": 2})
+        self.assertEqual(status, 503)
+        self.assertIn("retry with the same mission ID", payload["error"])
+        self.assertEqual(self.fleet.snapshot()["missions"], [])
 
     def test_invalid_request_and_missing_mission(self):
         self.assertEqual(self.request("/missions", {"x": 1})[0], 400)

@@ -1,0 +1,29 @@
+ROS 2 Jazzy Docker integration run — December 31, 2026
+Command: ROS_DOMAIN_ID=42 python3 tests/ros2_integration.py
+
+test_controller_crash_and_restart (__main__.FleetIntegrationTest.test_controller_crash_and_restart) ... PASS: robot-1: ONLINE
+PASS: robot-2: ONLINE
+PASS: robot-3: ONLINE
+PASS: persist-completed: COMPLETED, robot=robot-1, attempt=1
+PASS: persist-interrupted: ASSIGNED, robot=robot-2, attempt=1
+Injected failure: fleet_controller process stopped (pid=36726)
+PASS: committed mission state survived controller crash
+PASS: persist-completed: COMPLETED, robot=robot-1, attempt=1
+PASS: recovered mission completed on attempt 2; recovery event persisted
+ok
+test_mission_completion_and_failover (__main__.FleetIntegrationTest.test_mission_completion_and_failover) ... PASS: robot-1: ONLINE
+PASS: robot-2: ONLINE
+PASS: robot-3: ONLINE
+PASS: integration-delivery: ASSIGNED, robot=robot-1, attempt=1
+PASS: integration-delivery: COMPLETED, robot=robot-1, attempt=1
+PASS: integration-failover: ASSIGNED, robot=robot-2, attempt=1
+Injected failure: robot_2 process stopped (pid=37261)
+PASS: robot-2: OFFLINE
+PASS: integration-failover: ASSIGNED, robot=robot-1, attempt=2
+PASS: integration-failover: COMPLETED, robot=robot-1, attempt=2
+ok
+
+----------------------------------------------------------------------
+Ran 2 tests in 60.532s
+
+OK
