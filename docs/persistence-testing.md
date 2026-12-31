@@ -211,7 +211,7 @@ In the actual test, the mission was `volume-check-1798707684`. The GET response 
 {"mission_id": "volume-check-1798707684", "x": 2.0, "y": 0.0, "status": "COMPLETED", "robot_id": "robot-1", "attempt": 1}
 ```
 
-The empty `docker ps -a` result proved the original container was removed. `docker volume inspect` proved that `fleet-data` remained. The new container ID was `6481bbc5274c…`. The final REST response proved that the new controller restored the completed mission without rerunning it. See [the recorded terminal output](evidence/docker-volume-persistence.txt).
+The empty `docker ps -a` result proved the original container was removed. `docker volume inspect` proved that `fleet-data` remained. The original container ID was `ce9ce0675d15…`, and the new container ID was `6481bbc5274c…`, independently confirming that they were two different container instances. The final REST response proved that the new controller restored the completed mission without rerunning it. The recorded output also includes the initial QUEUED response and telemetry showing robot-1 arriving at (2, 0). See [the recorded terminal output](evidence/docker-volume-persistence.txt).
 
 When finished, stop the test container with `docker stop ros2-fleet-volume-test`. Do not delete the volume if you want to retain the test data.
 

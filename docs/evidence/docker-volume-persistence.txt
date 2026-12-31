@@ -1,23 +1,56 @@
 Docker named-volume persistence verification — December 31, 2026
 Environment: ROS 2 Jazzy, Docker Desktop, ROS_DOMAIN_ID=43
+Docker client/server 20.10.8; macOS arm64 host, Linux arm64 container
+ROS image: ros:jazzy-ros-base (local image ID dcec4c7bb0b5)
 Volume: fleet-data mounted at /data
 Database: /data/volume-check-1798707684.db
 
 Selected terminal output from the manual verification:
 
-1. Submit and complete the mission in the original container.
+1. Start the original container using the named volume and test database.
+
+$ docker run -d --rm --name ros2-fleet-volume-test \
+  -v "$PWD:/workspace:ro" \
+  -v fleet-data:/data \
+  -w /workspace \
+  -e ROS_DOMAIN_ID=43 \
+  -e FLEET_DB_PATH="$DB_PATH" \
+  -e FLEET_HTTP_PORT=8000 \
+  ros:jazzy-ros-base \
+  bash -c 'source /opt/ros/jazzy/setup.bash && exec ros2 launch launch/fleet.launch.py'
+ce9ce0675d15701dab7587e0c178832aedaca6ea4e9bf9b728d45ceefb719168
+
+$ docker logs --tail 20 ros2-fleet-volume-test
+[robot_2-3] [INFO] [1798707736.528491716] [robot_2]: Published heartbeat: {"robot_id": "robot-2", "x": 10.0, "y": 0.0, "battery": 100.0}
+[robot_1-2] [INFO] [1798707736.529613258] [robot_1]: Published heartbeat: {"robot_id": "robot-1", "x": 0.0, "y": 0.0, "battery": 100.0}
+[robot_3-4] [INFO] [1798707736.532495258] [robot_3]: Published heartbeat: {"robot_id": "robot-3", "x": 0.0, "y": 10.0, "battery": 100.0}
+[fleet_controller-1] [INFO] [1798707736.540505549] [fleet_controller]: Received heartbeat: robot-3
+[fleet_controller-1] [INFO] [1798707736.546344633] [fleet_controller]: Received heartbeat: robot-2
+[fleet_controller-1] [INFO] [1798707736.553096091] [fleet_controller]: Received heartbeat: robot-1
+
+2. Submit and complete the mission in the original container.
+
+$ docker exec ros2-fleet-volume-test \
+  curl -X POST http://127.0.0.1:8000/missions \
+  -H 'Content-Type: application/json' \
+  -d "{\"mission_id\":\"$MISSION_ID\",\"x\":2.0,\"y\":0.0}"
+{"mission_id": "volume-check-1798707684", "x": 2.0, "y": 0.0, "status": "QUEUED", "robot_id": null, "attempt": 0}
+
+$ docker logs --tail 20 ros2-fleet-volume-test
+[robot_1-2] [INFO] [1798707817.526348795] [robot_1]: Published heartbeat: {"robot_id": "robot-1", "x": 2.0, "y": 0.0, "battery": 99.80000000000001}
+[fleet_controller-1] [INFO] [1798707817.541992795] [fleet_controller]: Received heartbeat: robot-1
 
 $ docker exec ros2-fleet-volume-test curl -s "http://127.0.0.1:8000/missions/$MISSION_ID"
 {"mission_id": "volume-check-1798707684", "x": 2.0, "y": 0.0, "status": "COMPLETED", "robot_id": "robot-1", "attempt": 1}
 
-2. Stop the original container (created with --rm) and confirm it no longer exists.
+3. Stop the original container (created with --rm) and confirm it no longer exists.
 
 $ docker stop ros2-fleet-volume-test
 ros2-fleet-volume-test
 $ docker ps -a --filter name=ros2-fleet-volume-test
 CONTAINER ID   IMAGE     COMMAND   CREATED   STATUS    PORTS     NAMES
 
-3. Confirm that the named volume survived container removal.
+4. Confirm that the named volume survived container removal.
 
 $ docker volume inspect fleet-data
 [
@@ -32,7 +65,7 @@ $ docker volume inspect fleet-data
     }
 ]
 
-4. Recreate the container using the same named volume and database path.
+5. Recreate the container using the same named volume and database path.
 
 $ docker run -d --rm --name ros2-fleet-volume-test \
   -v "$PWD:/workspace:ro" \
@@ -45,11 +78,13 @@ $ docker run -d --rm --name ros2-fleet-volume-test \
   bash -c 'source /opt/ros/jazzy/setup.bash && exec ros2 launch launch/fleet.launch.py'
 6481bbc5274ce9f7f0dc6039dc08e2a54c385a7c996b9019d235721051d0ae4d
 
-5. Read the original mission without submitting it again.
+6. Read the original mission without submitting it again.
 
 $ docker exec ros2-fleet-volume-test curl -s "http://127.0.0.1:8000/missions/$MISSION_ID"
 {"mission_id": "volume-check-1798707684", "x": 2.0, "y": 0.0, "status": "COMPLETED", "robot_id": "robot-1", "attempt": 1}
 
-Result: PASS. The original container was removed, and the recreated controller
+Result: PASS. The different container IDs (ce9ce0675d15 and 6481bbc5274c)
+and empty container listing confirm that this was a container recreation,
+not merely a restart. The original container was removed, and the recreated controller
 restored the same completed mission from the named volume without resubmission
 or an additional assignment attempt.
