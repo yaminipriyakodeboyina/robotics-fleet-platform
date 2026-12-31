@@ -27,6 +27,10 @@ class Mission:
     attempt: int = 0
 
 
+class MissionConflictError(ValueError):
+    """A mission ID was reused with a different destination."""
+
+
 class Fleet:
     """One authoritative scheduler; a mission attempt fences stale reports."""
 
@@ -84,7 +88,7 @@ class Fleet:
             existing = self.missions.get(mission_id)
             if existing:
                 if (existing.x, existing.y) != (x, y):
-                    raise ValueError("mission ID already used for a different target")
+                    raise MissionConflictError("mission ID already used for a different target")
                 return asdict(existing)
             mission = Mission(mission_id, x, y)
             self.missions[mission_id] = mission

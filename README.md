@@ -14,6 +14,7 @@ A Python prototype of a fault-tolerant, thread-safe robotics fleet control plane
 - Independent ROS 2 controller and robot nodes with configurable robot identities and positions
 - ROS 2 mission submission, command delivery, telemetry, and completion reporting
 - Runtime mission failover demonstrated across three simulated robot processes
+- Optional local REST API for mission submission, fleet state, and health checks
 
 ## Architecture
 
@@ -103,6 +104,8 @@ flowchart LR
     CLI["ROS 2 CLI: submit mission"] --> Requests["/fleet/mission_requests"]
     Requests --> Controller[Fleet controller node]
     Controller <--> Core[Fleet scheduler and state]
+    HTTPClient[HTTP client] --> API["Local REST API: optional"]
+    API <--> Core
     subgraph Robots[Independent ROS 2 robot processes]
         R1[Robot 1]
         R2[Robot 2]
@@ -119,6 +122,8 @@ flowchart LR
 ```
 
 The launch file manages the lifecycle of the four processes. The ROS 2 CLI is a separate client used to submit missions after those processes are running. Dashed arrows represent process orchestration; solid arrows represent runtime data flow.
+
+When enabled, the HTTP server runs in a separate thread inside the fleet controller process, reading and updating the same `Fleet` instance as the ROS 2 callbacks. It does not launch a second scheduler or create a separate mission registry.
 
 | Topic | Publisher | Subscriber | Payload |
 | --- | --- | --- | --- |
@@ -256,6 +261,56 @@ Robot 2 was marked offline approximately 4.63 seconds after its last received he
 
 For IDE navigation in a VS Code window attached to the Jazzy container, select `/usr/bin/python3` and add `/opt/ros/jazzy/lib/python3.12/site-packages` to the remote Python analysis extra paths if Pylance cannot resolve ROS 2 imports.
 
+## REST API for mission management
+
+Enable the optional API when starting the fleet inside the ROS 2 Jazzy container:
+
+```bash
+source /opt/ros/jazzy/setup.bash
+FLEET_HTTP_PORT=8000 ros2 launch launch/fleet.launch.py
+```
+
+The API binds to `127.0.0.1` inside the container and is disabled by default when `FLEET_HTTP_PORT` is unset or zero. Run the following commands from a separate terminal inside the same container after the robots register.
+
+| Method | Endpoint | Purpose |
+| --- | --- | --- |
+| GET | `/health` | HTTP service liveness |
+| GET | `/fleet` | Consistent snapshot of robots, missions, and recent events |
+| GET | `/robots` | Robot positions, battery, and connection status |
+| GET | `/missions` | List missions |
+| GET | `/missions/{mission_id}` | Read the current mission status |
+| POST | `/missions` | Submit a mission with optional caller-defined ID |
+
+```bash
+curl http://127.0.0.1:8000/health
+curl http://127.0.0.1:8000/robots
+
+curl -i -X POST http://127.0.0.1:8000/missions \
+  -H 'Content-Type: application/json' \
+  -d '{"mission_id":"api-delivery-001","x":4.0,"y":0.0}'
+
+curl http://127.0.0.1:8000/missions/api-delivery-001
+curl http://127.0.0.1:8000/fleet
+```
+
+The mission submission returns HTTP `202 Accepted` for pending work, along with a `Location` header for polling the mission. The scheduler runs asynchronously; a completed mission returns its authoritative state when queried. Repeating the same request does not create another mission; a retry of an already completed mission returns `200 OK`. Reusing the ID with another destination returns `409 Conflict`. Invalid requests return `400 Bad Request` and missing resources return `404 Not Found`.
+
+**Verified output** (selected HTTP responses from the ROS 2 Jazzy Docker run):
+
+```text
+HTTP/1.0 202 Accepted
+Location: /missions/api-delivery-001
+
+{"mission_id": "api-delivery-001", "x": 4.0, "y": 0.0, "status": "QUEUED", "robot_id": null, "attempt": 0}
+
+GET /missions/api-delivery-001
+{"mission_id": "api-delivery-001", "x": 4.0, "y": 0.0, "status": "COMPLETED", "robot_id": "robot-1", "attempt": 1}
+```
+
+The controller logged the assignment to robot-1, received its completion report over ROS 2, and marked the same HTTP-submitted mission complete. The `/robots` endpoint also returned all three registered robots as connected.
+
+The HTTP adapter uses Python's standard library without additional dependencies. It is intended only for local development: it does not implement authentication, TLS, or persistence. Four automated HTTP tests exercise real requests against a shared `Fleet` instance; the combined HTTP and ROS 2 mission flow was also verified manually in Docker.
+
 ## Run tests
 
 ```bash
@@ -296,7 +351,7 @@ Ran 1 test in 33.955s
 OK
 ```
 
-The `ros2-integration` CI job runs this same test inside `ros:jazzy-ros-base`, independently of the Python unit-test matrix, on pushes and pull requests targeting `main`. The container-based test has passed locally; the first hosted CI run is pending.
+The `ros2-integration` CI job runs this same test inside `ros:jazzy-ros-base`, independently of the Python unit-test matrix, on pushes and pull requests targeting `main`. All three jobs passed in the [first hosted integration run](https://github.com/yaminipriyakodeboyina/robotics-fleet-platform/actions/runs/52925932263).
 
 ## Project structure
 
@@ -307,8 +362,9 @@ The `ros2-integration` CI job runs this same test inside `ros:jazzy-ros-base`, i
 | `fleet/demo.py` | Reproducible mission failover demonstration |
 | `fleet/ros2_controller.py` | ROS 2 adapter for mission submission, telemetry, command publishing, and completion handling |
 | `fleet/ros2_robot.py` | ROS 2 robot node with configurable identity and position, motion, heartbeat, and completion reporting |
+| `fleet/api.py` | Local HTTP endpoints sharing the controller's thread-safe fleet state |
 | `launch/fleet.launch.py` | One-command startup of the fleet controller and three independent robot processes |
-| `tests/` | Fleet and simulation unit tests |
+| `tests/` | Fleet, simulation, and HTTP API tests |
 | `tests/ros2_integration.py` | ROS 2 end-to-end mission completion and failover test |
 
 ## Scope and roadmap
@@ -320,6 +376,6 @@ The current implementation supports both a deterministic in-process simulation a
 - [x] Mission completion and automatic robot failover verified across ROS 2 processes
 - [x] One-command ROS 2 fleet launch and clean shutdown verified in Docker
 - [x] Automated ROS 2 launch-based mission completion and failover test verified in Docker
-- [ ] ROS 2 integration job configured in GitHub Actions; verify first hosted run
-- [ ] REST API for mission management and fleet health
+- [x] ROS 2 integration job verified in GitHub Actions
+- [x] REST API for mission management and fleet health verified with ROS 2 in Docker
 - [ ] Live fleet visualization and persistent storage

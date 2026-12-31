@@ -1,11 +1,14 @@
 """ROS 2 adapter that feeds robot telemetry into the existing fleet controller."""
 import json
+import os
+from threading import Thread
 
 import rclpy
 from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
 from std_msgs.msg import String
 
+from fleet.api import FleetHTTPServer
 from fleet.core import Fleet
 
 
@@ -94,11 +97,25 @@ class FleetControllerNode(Node):
 def main():
     rclpy.init()
     node = FleetControllerNode()
+    http_server = None
+    http_thread = None
     try:
+        # Optional local HTTP API runs beside ROS callbacks in the same process.
+        http_port = int(os.environ.get("FLEET_HTTP_PORT", "0"))
+        if http_port != 0:
+            http_server = FleetHTTPServer(node.fleet, port=http_port)
+            http_thread = Thread(target=http_server.serve_forever, daemon=True)
+            http_thread.start()
+            node.get_logger().info(f"Fleet API listening on http://127.0.0.1:{http_port}")
         rclpy.spin(node)
     except (KeyboardInterrupt, ExternalShutdownException):
         pass
     finally:
+        if http_server is not None:
+            if http_thread is not None and http_thread.is_alive():
+                http_server.shutdown()
+                http_thread.join()
+            http_server.server_close()
         node.destroy_node()
         if rclpy.ok():
             rclpy.shutdown()
