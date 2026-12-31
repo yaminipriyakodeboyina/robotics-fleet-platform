@@ -435,6 +435,14 @@ Attach VS Code to `ros2-fleet-persistent` and forward port 8000 as before. To ve
 docker volume inspect fleet-data
 ```
 
+**Verified container recreation (December 31, 2026).** A mission was completed on robot-1, the original `--rm` container was stopped and confirmed absent from `docker ps -a`, and the `fleet-data` volume remained. A new container using the same database path returned the original mission through the REST API without resubmission:
+
+| Before container removal | After container recreation |
+| --- | --- |
+| `volume-check-1798707684` — COMPLETED, robot-1, attempt 1 | `volume-check-1798707684` — COMPLETED, robot-1, attempt 1 |
+
+See the [recorded Docker volume persistence output](docs/evidence/docker-volume-persistence.txt).
+
 To query the database from inside the container without installing the SQLite CLI:
 
 ```bash
@@ -537,4 +545,4 @@ The current implementation supports both a deterministic in-process simulation a
 - [x] Live fleet visualization, mission dispatch, and visible failover verified in browser with ROS 2
 - [x] SQLite persistence and restart recovery implemented and verified with Python tests
 - [x] ROS 2 controller crash recovery verified end to end in Docker
-- [ ] Docker named-volume persistence across container recreation (volume created; recreation test pending)
+- [x] Docker named-volume persistence across container recreation verified with the original completed mission restored through REST

@@ -1,0 +1,55 @@
+Docker named-volume persistence verification — December 31, 2026
+Environment: ROS 2 Jazzy, Docker Desktop, ROS_DOMAIN_ID=43
+Volume: fleet-data mounted at /data
+Database: /data/volume-check-1798707684.db
+
+Selected terminal output from the manual verification:
+
+1. Submit and complete the mission in the original container.
+
+$ docker exec ros2-fleet-volume-test curl -s "http://127.0.0.1:8000/missions/$MISSION_ID"
+{"mission_id": "volume-check-1798707684", "x": 2.0, "y": 0.0, "status": "COMPLETED", "robot_id": "robot-1", "attempt": 1}
+
+2. Stop the original container (created with --rm) and confirm it no longer exists.
+
+$ docker stop ros2-fleet-volume-test
+ros2-fleet-volume-test
+$ docker ps -a --filter name=ros2-fleet-volume-test
+CONTAINER ID   IMAGE     COMMAND   CREATED   STATUS    PORTS     NAMES
+
+3. Confirm that the named volume survived container removal.
+
+$ docker volume inspect fleet-data
+[
+    {
+        "CreatedAt": "2026-12-31T09:06:32Z",
+        "Driver": "local",
+        "Labels": null,
+        "Mountpoint": "/var/lib/docker/volumes/fleet-data/_data",
+        "Name": "fleet-data",
+        "Options": null,
+        "Scope": "local"
+    }
+]
+
+4. Recreate the container using the same named volume and database path.
+
+$ docker run -d --rm --name ros2-fleet-volume-test \
+  -v "$PWD:/workspace:ro" \
+  -v fleet-data:/data \
+  -w /workspace \
+  -e ROS_DOMAIN_ID=43 \
+  -e FLEET_DB_PATH="$DB_PATH" \
+  -e FLEET_HTTP_PORT=8000 \
+  ros:jazzy-ros-base \
+  bash -c 'source /opt/ros/jazzy/setup.bash && exec ros2 launch launch/fleet.launch.py'
+6481bbc5274ce9f7f0dc6039dc08e2a54c385a7c996b9019d235721051d0ae4d
+
+5. Read the original mission without submitting it again.
+
+$ docker exec ros2-fleet-volume-test curl -s "http://127.0.0.1:8000/missions/$MISSION_ID"
+{"mission_id": "volume-check-1798707684", "x": 2.0, "y": 0.0, "status": "COMPLETED", "robot_id": "robot-1", "attempt": 1}
+
+Result: PASS. The original container was removed, and the recreated controller
+restored the same completed mission from the named volume without resubmission
+or an additional assignment attempt.
