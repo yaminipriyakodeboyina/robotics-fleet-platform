@@ -339,6 +339,10 @@ The dashboard routes, JavaScript syntax, and browser functionality with the ROS 
 
 ### Demo & failure recovery
 
+**Live failover recording** — In a real Docker-based ROS 2 demo, the mission `failover-demo-final` was assigned to robot-2. Robot-2 was stopped while traveling, the controller detected the missed heartbeats, and robot-3 completed the mission on attempt 2. The animated capture uses actual browser frames sampled from the live dashboard (approximately 41 seconds of playback, including a final hold).
+
+![Animated live dashboard recording showing a robot failure, mission reassignment, and successful completion](docs/evidence/live-failover.gif)
+
 **Live mission execution** — Robot 2 has been assigned a mission to `(24, 16)`. The fleet map shows its observed position and route to the destination, while the mission table records attempt 1.
 
 ![Live fleet dashboard showing robot-2 executing an assigned mission](docs/evidence/active-mission.jpg)
