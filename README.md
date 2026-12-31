@@ -50,7 +50,7 @@ flowchart LR
 
 ## Run locally
 
-Requires Python 3.9 or later; no third-party packages are needed.
+The simulator works with Python 3.9 or later; Python 3.12 or later is recommended. No third-party packages are needed.
 
 ```bash
 python3 -m fleet.demo
@@ -95,7 +95,7 @@ PASS: both missions completed; the disconnected robot's mission was reassigned.
 python3 -m unittest discover -s tests -v
 ```
 
-The CI workflow runs the unit tests and failover demo on pushes and pull requests targeting `main`, using Python 3.9 and 3.12.
+The CI workflow runs the unit tests and failover demo on pushes and pull requests targeting `main`, using Python 3.12 and 3.14. Python 3.9 is not part of the CI matrix because it is unavailable on the current hosted Ubuntu runner.
 
 ## Project structure
 
