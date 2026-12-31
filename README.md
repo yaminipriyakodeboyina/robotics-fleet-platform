@@ -99,7 +99,8 @@ The ROS 2 adapters reuse the same `Fleet` and `SimRobot` classes as the local si
 
 ```mermaid
 flowchart LR
-    CLI[Mission CLI] --> Requests["/fleet/mission_requests"]
+    Launcher["ROS 2 Launch: fleet.launch.py"]
+    CLI["ROS 2 CLI: submit mission"] --> Requests["/fleet/mission_requests"]
     Requests --> Controller[Fleet controller node]
     Controller <--> Core[Fleet scheduler and state]
     subgraph Robots[Independent ROS 2 robot processes]
@@ -113,7 +114,11 @@ flowchart LR
     Telemetry --> Controller
     Robots --> Completions["/fleet/completions"]
     Completions --> Controller
+    Launcher -. starts and stops .-> Controller
+    Launcher -. starts and stops .-> Robots
 ```
+
+The launch file manages the lifecycle of the four processes. The ROS 2 CLI is a separate client used to submit missions after those processes are running. Dashed arrows represent process orchestration; solid arrows represent runtime data flow.
 
 | Topic | Publisher | Subscriber | Payload |
 | --- | --- | --- | --- |
