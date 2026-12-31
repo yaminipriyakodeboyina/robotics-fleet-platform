@@ -22,7 +22,7 @@ For the full ROS 2 deployment with dashboard, API, metrics, and a persistent dat
 docker compose up
 ```
 
-Open `http://127.0.0.1:8000/`, select a destination on the map, and submit a mission. To browse operational metrics, run `curl http://127.0.0.1:8000/metrics`. Stop the stack with `docker compose down` (without `-v` to preserve the database). The Compose configuration is newly added; the equivalent ROS 2 container launch and named-volume recovery have been verified manually, but the Compose launch itself still needs a host smoke test. If port 8000 is already forwarded by VS Code, use `FLEET_HOST_PORT=8001 docker compose up` and open `http://127.0.0.1:8001/`. The Compose-managed named volume is project-scoped and separate from the manual `fleet-data` volume.
+Open `http://127.0.0.1:8000/`, select a destination on the map, and submit a mission. To browse operational metrics, run `curl http://127.0.0.1:8000/metrics`. Allow a few seconds for ROS 2 and the API to initialize; if the first request fails, retry using the IPv4 loopback literal `127.0.0.1`. Stop the stack with `docker compose down` (without `-v` to preserve the database). If port 8000 is already forwarded by VS Code, use `FLEET_HOST_PORT=8001 docker compose up` and open `http://127.0.0.1:8001/`. The Compose-managed named volume is project-scoped and separate from the manual `fleet-data` volume. The Compose launch, HTTP health check, and mission metrics have been [verified on the host](docs/evidence/compose-metrics.txt).
 
 ## Verified engineering outcomes
 
@@ -31,6 +31,7 @@ Open `http://127.0.0.1:8000/`, select a destination on the map, and submit a mis
 | Robot process killed during an active mission | Heartbeat timeout, requeue, reassignment, and successful completion on attempt 2. [Demo evidence](docs/evidence/live-failover.gif) |
 | Controller killed with SIGKILL | Completed work retained; interrupted work recovered from SQLite and completed on attempt 2. [Integration transcript](docs/evidence/sqlite-recovery.txt) |
 | Original Docker container removed | New container restored the same completed mission from the mounted volume without resubmission. [Docker transcript](docs/evidence/docker-volume-persistence.txt) |
+| Docker Compose deployment | Host REST and metrics endpoints reachable; completed mission gauge increased from 0 to 1 after submission. [Compose transcript](docs/evidence/compose-metrics.txt) |
 | Automated tests | [24 Python tests pass locally](docs/evidence/metrics-tests.txt), and both ROS 2 integration tests passed in Docker and [GitHub Actions](https://github.com/yaminipriyakodeboyina/robotics-fleet-platform/actions/runs/52937619745). The linked hosted run predates the metrics and Compose additions. |
 
 ## Features
@@ -391,6 +392,8 @@ The HTTP adapter uses Python's standard library without additional dependencies.
 
 All are gauges derived from current state. No mission ID labels are exported, so each mission does not create a new monitoring time series. Per-robot series still increase with the number of robots. These metrics can be scraped by a Prometheus-compatible collector; a collector, alert rules, and Grafana deployment are not included. The endpoint and its changing values during deterministic failover are covered by Python tests.
 
+**Verified live Compose smoke test:** the fleet registered all three robots, the internal `/health` request returned `{"status": "ok"}`, and the host API accepted one mission. The metrics changed from zero to one completed mission, without any queued or assigned work remaining. See [the actual terminal output](docs/evidence/compose-metrics.txt).
+
 When launching manually, the API binds to `127.0.0.1` by default. `FLEET_HTTP_HOST` can explicitly set another listen address. Compose sets `0.0.0.0` inside the container and maps the host port to `127.0.0.1` for local development. Do not expose this unauthenticated prototype to untrusted networks.
 
 ## Live fleet dashboard
@@ -646,4 +649,4 @@ The current implementation supports both a deterministic in-process simulation a
 - [x] ROS 2 controller crash recovery verified end to end in Docker
 - [x] Docker named-volume persistence across container recreation verified with the original completed mission restored through REST
 - [x] Operational metrics endpoint implemented and covered by automated tests
-- [ ] Docker Compose launch smoke test
+- [x] Docker Compose launch, REST mission submission, and operational metrics smoke test verified

@@ -1,0 +1,63 @@
+Docker Compose and operational metrics smoke test — December 31, 2026
+Environment: ROS 2 Jazzy, Docker Compose, SQLite on the project-scoped volume
+Host API: http://127.0.0.1:8001; container API: http://127.0.0.1:8000
+
+Selected actual terminal output, with personal directory prompts omitted.
+
+$ FLEET_HOST_PORT=8001 docker compose up -d
+[+] Running 3/3
+Network robotics-fleet-platform_default      Created
+Volume "robotics-fleet-platform_fleet-data"  Created
+Container robotics-fleet-platform_fleet_1    Started
+
+The initial request immediately after start returned an empty reply. A later
+request to the IPv4 loopback address succeeded; the cause of the initial reply
+was not isolated.
+
+$ curl http://127.0.0.1:8001/metrics
+# HELP fleet_robots Number of known robots by connection state.
+# TYPE fleet_robots gauge
+fleet_robots{state="online"} 3
+fleet_robots{state="offline"} 0
+# HELP fleet_missions Number of missions by lifecycle status.
+# TYPE fleet_missions gauge
+fleet_missions{status="queued"} 0
+fleet_missions{status="assigned"} 0
+fleet_missions{status="completed"} 0
+# HELP fleet_missions_reassigned Number of missions assigned more than once.
+# TYPE fleet_missions_reassigned gauge
+fleet_missions_reassigned 0
+# HELP fleet_robot_battery_percent Last reported robot battery percentage.
+# TYPE fleet_robot_battery_percent gauge
+fleet_robot_battery_percent{robot_id="robot-1"} 100.0
+fleet_robot_battery_percent{robot_id="robot-2"} 100.0
+fleet_robot_battery_percent{robot_id="robot-3"} 100.0
+# HELP fleet_robot_heartbeat_age_seconds Seconds since the last heartbeat in this controller lifetime.
+# TYPE fleet_robot_heartbeat_age_seconds gauge
+fleet_robot_heartbeat_age_seconds{robot_id="robot-1"} 0.64
+fleet_robot_heartbeat_age_seconds{robot_id="robot-2"} 0.65
+fleet_robot_heartbeat_age_seconds{robot_id="robot-3"} 0.64
+
+$ docker compose exec fleet curl http://127.0.0.1:8000/health
+{"status": "ok"}
+
+$ curl -s http://127.0.0.1:8001/metrics | grep '^fleet_missions'
+fleet_missions{status="queued"} 0
+fleet_missions{status="assigned"} 0
+fleet_missions{status="completed"} 0
+fleet_missions_reassigned 0
+
+$ curl -s -X POST http://127.0.0.1:8001/missions \
+  -H 'Content-Type: application/json' \
+  -d '{"mission_id":"compose-test-001","x":4.0,"y":0.0}'
+{"mission_id": "compose-test-001", "x": 4.0, "y": 0.0, "status": "QUEUED", "robot_id": null, "attempt": 0}
+
+$ curl -s http://127.0.0.1:8001/metrics | grep '^fleet_missions'
+fleet_missions{status="queued"} 0
+fleet_missions{status="assigned"} 0
+fleet_missions{status="completed"} 1
+fleet_missions_reassigned 0
+
+Result: PASS. Compose started the ROS 2 fleet, the HTTP liveness check passed,
+and the host-accessible REST/metrics endpoints showed the single submitted
+mission transition from queued to completed. No Prometheus collector was deployed.
