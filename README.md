@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/yaminipriyakodeboyina/robotics-fleet-platform/actions/workflows/ci.yml/badge.svg)](https://github.com/yaminipriyakodeboyina/robotics-fleet-platform/actions/workflows/ci.yml)
 
-A Python prototype of a fault-tolerant, thread-safe robotics fleet control plane with a deterministic, two-dimensional robot simulator. The control plane schedules work across a fleet, monitors robot health, and automatically reassigns incomplete missions when a robot disconnects.
+A Python prototype of a fault-tolerant, thread-safe robotics fleet control plane with a deterministic, two-dimensional robot simulator and a distributed ROS 2 transport. The control plane schedules work across a fleet, monitors robot health, and automatically reassigns incomplete missions when a robot disconnects.
 
 ## Features
 
@@ -11,6 +11,9 @@ A Python prototype of a fault-tolerant, thread-safe robotics fleet control plane
 - Battery-aware assignment and automatic mission reassignment after robot failures
 - Attempt identifiers to reject stale mission completion reports
 - Timestamped events and virtual time for deterministic tests
+- Independent ROS 2 controller and robot nodes with configurable robot identities and positions
+- ROS 2 mission submission, command delivery, telemetry, and completion reporting
+- Runtime mission failover demonstrated across three simulated robot processes
 
 ## Architecture
 
@@ -47,6 +50,7 @@ flowchart LR
 | Failure recovery | Missing heartbeats beyond the configured timeout mark a robot offline and requeue its unfinished mission. |
 | Stale completions | Each assignment increments an attempt identifier; completions must match the current robot, mission, and attempt. |
 | Reproducible testing | An injectable monotonic clock lets tests advance virtual time without sleeping. |
+| Controller disconnection | Robot nodes stop advancing their simulated position if command updates are missing for three seconds. |
 
 ## Run locally
 
@@ -89,13 +93,136 @@ PASS: both missions completed; the disconnected robot's mission was reassigned.
 | 5 | Robot-1 declared offline; delivery reassigned to robot-2 (attempt 2). |
 | 10 | Delivery completed; both missions successful. |
 
+## Run the distributed ROS 2 simulation
+
+The ROS 2 adapters reuse the same `Fleet` and `SimRobot` classes as the local simulation. The controller and three robot nodes run as separate processes, with messages exchanged over ROS 2 topics.
+
+```mermaid
+flowchart LR
+    CLI[Mission CLI] --> Requests["/fleet/mission_requests"]
+    Requests --> Controller[Fleet controller node]
+    Controller <--> Core[Fleet scheduler and state]
+    subgraph Robots[Independent ROS 2 robot processes]
+        R1[Robot 1]
+        R2[Robot 2]
+        R3[Robot 3]
+    end
+    Controller --> Commands["/fleet/commands"]
+    Commands --> Robots
+    Robots --> Telemetry["/fleet/telemetry"]
+    Telemetry --> Controller
+    Robots --> Completions["/fleet/completions"]
+    Completions --> Controller
+```
+
+| Topic | Publisher | Subscriber | Payload |
+| --- | --- | --- | --- |
+| `/fleet/telemetry` | Robot nodes | Controller | Robot ID, position, battery |
+| `/fleet/mission_requests` | CLI or client | Controller | Mission ID and target coordinates |
+| `/fleet/commands` | Controller | Robot nodes | Robot ID and current mission, or `null` for idle |
+| `/fleet/completions` | Robot nodes | Controller | Robot ID, mission ID, and assignment attempt |
+
+All four topics use `std_msgs/msg/String` carrying JSON for this prototype. The controller sends authoritative commands every second, while each robot publishes telemetry and advances its simulated position on its own one-second timer. The controller expires missing robot heartbeats after four seconds and reassigns unfinished missions.
+
+### 1. Start a ROS 2 environment
+
+With Docker running, execute these commands from the repository root. The read-only mount shares the local source code with the container.
+
+```bash
+docker pull ros:jazzy-ros-base
+docker run -it --rm --name ros2-fleet \
+  -v "$PWD:/workspace:ro" \
+  -w /workspace ros:jazzy-ros-base bash
+```
+
+Inside the container, load the ROS 2 environment and start the controller:
+
+```bash
+source /opt/ros/jazzy/setup.bash
+python3 -m fleet.ros2_controller
+```
+
+### 2. Launch three independent robots
+
+Open three additional terminals. In each terminal, join the same container with `docker exec -it ros2-fleet bash` and run `source /opt/ros/jazzy/setup.bash` before starting one of the following nodes:
+
+```bash
+# Terminal 2: Robot 1 starts at (0, 0)
+python3 -m fleet.ros2_robot --ros-args \
+  -r __node:=robot_1 -p robot_id:=robot-1
+```
+
+```bash
+# Terminal 3: Robot 2 starts at (10, 0)
+python3 -m fleet.ros2_robot --ros-args \
+  -r __node:=robot_2 -p robot_id:=robot-2 -p x:=10.0
+```
+
+```bash
+# Terminal 4: Robot 3 starts at (0, 10)
+python3 -m fleet.ros2_robot --ros-args \
+  -r __node:=robot_3 -p robot_id:=robot-3 -p y:=10.0
+```
+
+### 3. Inspect the running system
+
+From another sourced terminal in the same container:
+
+```bash
+ros2 node list
+ros2 topic info /fleet/telemetry
+ros2 topic echo /fleet/telemetry
+```
+
+With all four nodes active and no additional monitoring subscriber, the telemetry topic reports three publishers and one subscriber.
+
+### 4. Complete a mission
+
+Submit a destination at `(4, 0)`:
+
+```bash
+ros2 topic pub --once /fleet/mission_requests \
+  std_msgs/msg/String \
+  "data: '{\"mission_id\":\"delivery-001\",\"x\":4.0,\"y\":0.0}'"
+```
+
+Robot 1 is the nearest eligible robot, moves toward the destination, and sends a completion report. The controller validates the mission ID, robot ID, and assignment attempt before marking the mission complete.
+
+### 5. Demonstrate automatic failover
+
+After the previous mission completes, submit a longer mission at `(20, 0)`:
+
+```bash
+ros2 topic pub --once /fleet/mission_requests \
+  std_msgs/msg/String \
+  "data: '{\"mission_id\":\"failover-001\",\"x\":20.0,\"y\":0.0}'"
+```
+
+Once robot-2 is assigned, stop its process with Ctrl+C before it reaches the target. Keep the controller and the other robot nodes running.
+
+**Verified sample output** (selected lines from a manual ROS 2 Jazzy run):
+
+```text
+[INFO] [1798700702.469161002] [fleet_controller]: Mission accepted: failover-001
+[INFO] [1798700703.022148669] [fleet_controller]: failover-001: ASSIGNED, robot=robot-2, attempt=1
+[INFO] [1798700704.392752753] [fleet_controller]: Received heartbeat: robot-2
+[INFO] [1798700709.019710672] [fleet_controller]: robot-2: OFFLINE
+[INFO] [1798700709.020254214] [fleet_controller]: failover-001: ASSIGNED, robot=robot-1, attempt=2
+[INFO] [1798700724.324483763] [fleet_controller]: Completion accepted: failover-001
+[INFO] [1798700725.025508513] [fleet_controller]: failover-001: COMPLETED, robot=robot-1, attempt=2
+```
+
+Robot 2 was marked offline approximately 4.63 seconds after its last received heartbeat, and the mission was reassigned during the same scheduler cycle. Robot 1 completed the mission on attempt 2. These observed timings are specific to this simulated run, not a production latency benchmark.
+
+For IDE navigation in a VS Code window attached to the Jazzy container, select `/usr/bin/python3` and add `/opt/ros/jazzy/lib/python3.12/site-packages` to the remote Python analysis extra paths if Pylance cannot resolve ROS 2 imports.
+
 ## Run tests
 
 ```bash
 python3 -m unittest discover -s tests -v
 ```
 
-The CI workflow runs the unit tests and failover demo on pushes and pull requests targeting `main`, using Python 3.12 and 3.14. Python 3.9 is not part of the CI matrix because it is unavailable on the current hosted Ubuntu runner.
+The CI workflow runs the transport-independent unit tests and local failover demo on pushes and pull requests targeting `main`, using Python 3.12 and 3.14. Python 3.9 is not part of the CI matrix because it is unavailable on the current hosted Ubuntu runner. The ROS 2 integration has been verified manually; an automated ROS 2 integration test is a planned milestone.
 
 ## Project structure
 
@@ -104,13 +231,17 @@ The CI workflow runs the unit tests and failover demo on pushes and pull request
 | `fleet/core.py` | Fleet state, scheduling, failure detection, and mission lifecycle |
 | `fleet/simulator.py` | Virtual clock, robot movement, and telemetry |
 | `fleet/demo.py` | Reproducible mission failover demonstration |
+| `fleet/ros2_controller.py` | ROS 2 adapter for mission submission, telemetry, command publishing, and completion handling |
+| `fleet/ros2_robot.py` | ROS 2 robot node with configurable identity and position, motion, heartbeat, and completion reporting |
 | `tests/` | Fleet and simulation unit tests |
 
 ## Scope and roadmap
 
-The current implementation is an in-memory local simulation; it does not yet connect to physical robots or provide persistent storage.
+The current implementation supports both a deterministic in-process simulation and a distributed ROS 2 simulation. It does not yet connect to physical robots, implement authenticated message transport, guarantee production-grade motion safety, or provide persistent storage.
 
 - [x] Fleet scheduling, heartbeat monitoring, and deterministic failure simulation
-- [ ] ROS 2 communication using independent fleet controller and robot nodes
+- [x] ROS 2 communication using independent fleet controller and robot nodes
+- [x] Mission completion and automatic robot failover verified across ROS 2 processes
+- [ ] Automated multi-node launch and ROS 2 integration tests
 - [ ] REST API for mission management and fleet health
 - [ ] Live fleet visualization and persistent storage
