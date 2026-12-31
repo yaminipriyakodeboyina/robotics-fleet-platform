@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Fleet Operations</title>
+    <link rel="stylesheet" href="/dashboard.css">
+    <script src="/dashboard.js" defer></script>
+</head>
+<body>
+    <header class="topbar">
+        <div class="identity"><span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i><i></i></span><div><strong>Fleet Operations</strong><span>Robotics Fleet Platform</span></div></div>
+        <div class="connection" id="connection" role="status"><i></i><span id="connection-label">Connecting</span></div>
+    </header>
+    <main>
+        <div class="page-heading"><div><h1>Fleet overview</h1><p>Monitor robots and dispatch missions across your fleet.</p></div><span class="update-label" id="last-update">Waiting for telemetry</span></div>
+        <section class="metrics" aria-label="Fleet metrics">
+            <article><span>Robots online</span><strong id="online-count">—</strong><small id="offline-count">Waiting for data</small></article>
+            <article><span>Active missions</span><strong id="active-count">—</strong><small id="queued-count">Waiting for data</small></article>
+            <article><span>Completed missions</span><strong id="completed-count">—</strong><small>Controller totals</small></article>
+            <article><span>Average battery</span><strong id="battery-average">—</strong><small>Connected robots</small></article>
+        </section>
+        <div class="workspace">
+            <section class="panel map-panel">
+                <div class="panel-head"><div><h2>Fleet map</h2><p>Live positions in simulation coordinates</p></div><span class="live-label"><i></i> 1 s refresh</span></div>
+                <div class="map-frame"><canvas id="fleet-map" aria-label="Robot positions and active mission destinations" role="img"></canvas></div>
+                <div class="map-footer"><div class="legend"><span><i class="dot online"></i> Online</span><span><i class="dot busy"></i> On mission</span><span><i class="dot offline"></i> Offline</span><span><i class="target"></i> Destination</span></div><span>Click the map to set a target.</span></div>
+            </section>
+            <aside class="sidebar">
+                <section class="panel dispatch"><div class="panel-head"><div><h2>Dispatch mission</h2><p>Choose a destination for the scheduler.</p></div></div>
+                    <form id="mission-form">
+                        <label for="mission-id">Mission ID <span>optional</span></label>
+                        <input id="mission-id" type="text" placeholder="Auto-generated if empty" maxlength="100" autocomplete="off">
+                        <div class="coordinate-inputs"><div><label for="target-x">X coordinate</label><input id="target-x" type="number" value="4" step="any" required></div><div><label for="target-y">Y coordinate</label><input id="target-y" type="number" value="0" step="any" required></div></div>
+                        <button id="submit-mission" type="submit" disabled>Submit mission <span aria-hidden="true">→</span></button>
+                        <p id="form-feedback" class="feedback" role="status"></p>
+                    </form>
+                </section>
+                <section class="panel robots-panel"><div class="panel-head"><div><h2>Robots</h2><p>Health and current assignments</p></div></div><div id="robot-list" class="robot-list"><p class="empty">Waiting for robot telemetry.</p></div></section>
+            </aside>
+        </div>
+        <div class="details">
+            <section class="panel"><div class="panel-head"><div><h2>Missions</h2><p>Requests and execution state</p></div><span class="count-label" id="mission-count">0 missions</span></div>
+                <div class="table-scroll"><table><thead><tr><th>Mission ID</th><th>Destination</th><th>Robot</th><th>Attempt</th><th>Status</th></tr></thead><tbody id="mission-list"><tr><td colspan="5" class="empty">No missions yet.</td></tr></tbody></table></div>
+            </section>
+            <section class="panel events-panel"><div class="panel-head"><div><h2>Recent events</h2><p>Latest controller activity</p></div></div><ol id="event-list" class="event-list"><li class="empty">Waiting for events.</li></ol></section>
+        </div>
+    </main>
+    <footer>ROS 2 Jazzy · Local simulation</footer>
+</body>
+</html>

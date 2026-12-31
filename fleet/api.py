@@ -3,9 +3,18 @@
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
+from pathlib import Path
 from urllib.parse import quote, unquote, urlsplit
 
 from fleet.core import MissionConflictError
+
+
+DASHBOARD_DIRECTORY = Path(__file__).with_name("dashboard")
+DASHBOARD_FILES = {
+    "/": ("index.html", "text/html; charset=utf-8"),
+    "/dashboard.css": ("style.css", "text/css; charset=utf-8"),
+    "/dashboard.js": ("app.js", "text/javascript; charset=utf-8"),
+}
 
 
 class FleetRequestHandler(BaseHTTPRequestHandler):
@@ -21,6 +30,17 @@ class FleetRequestHandler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         path = urlsplit(self.path).path
+        if path in DASHBOARD_FILES:
+            # Serve only these explicitly permitted files, not arbitrary paths.
+            filename, content_type = DASHBOARD_FILES[path]
+            body = (DASHBOARD_DIRECTORY / filename).read_bytes()
+            self.send_response(HTTPStatus.OK)
+            self.send_header("Content-Type", content_type)
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "no-cache")
+            self.end_headers()
+            self.wfile.write(body)
+            return
         if path == "/health":
             self.send_json(HTTPStatus.OK, {"status": "ok"})
             return

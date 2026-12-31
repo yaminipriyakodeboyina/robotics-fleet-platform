@@ -15,6 +15,7 @@ A Python prototype of a fault-tolerant, thread-safe robotics fleet control plane
 - ROS 2 mission submission, command delivery, telemetry, and completion reporting
 - Runtime mission failover demonstrated across three simulated robot processes
 - Optional local REST API for mission submission, fleet state, and health checks
+- Browser-based fleet map, robot health, mission dispatch, and recent controller events
 
 ## Architecture
 
@@ -274,6 +275,7 @@ The API binds to `127.0.0.1` inside the container and is disabled by default whe
 
 | Method | Endpoint | Purpose |
 | --- | --- | --- |
+| GET | `/` | Fleet operations dashboard |
 | GET | `/health` | HTTP service liveness |
 | GET | `/fleet` | Consistent snapshot of robots, missions, and recent events |
 | GET | `/robots` | Robot positions, battery, and connection status |
@@ -310,6 +312,30 @@ GET /missions/api-delivery-001
 The controller logged the assignment to robot-1, received its completion report over ROS 2, and marked the same HTTP-submitted mission complete. The `/robots` endpoint also returned all three registered robots as connected.
 
 The HTTP adapter uses Python's standard library without additional dependencies. It is intended only for local development: it does not implement authentication, TLS, or persistence. Four automated HTTP tests exercise real requests against a shared `Fleet` instance; the combined HTTP and ROS 2 mission flow was also verified manually in Docker.
+
+## Live fleet dashboard
+
+Start the same fleet with the HTTP API enabled:
+
+```bash
+source /opt/ros/jazzy/setup.bash
+FLEET_HTTP_PORT=8000 ros2 launch launch/fleet.launch.py
+```
+
+In the VS Code window attached to the container, open the **Ports** tab, select **Forward a Port**, and enter `8000`. Open the displayed local address in a browser (normally `http://localhost:8000/`). Forwarding the port allows access to the container's loopback-only API without binding it to a network interface. Use the local port shown by VS Code if it selects a different one.
+
+The dashboard shows:
+
+- A fleet map with live robot positions, pending mission destinations, and assignment paths.
+- Connection status, battery levels, and current assignments for each robot.
+- Online robot and mission counts, mission history, and the most recent controller events.
+- A mission form that accepts coordinates or a target selected by clicking the map.
+
+The browser loads its HTML, CSS, and JavaScript from the same HTTP server. JavaScript polls `GET /fleet` every second and submits missions using `POST /missions`. No extra web server, JavaScript framework, or external service is required. If a submission fails, the form retains its mission ID for a safe retry. If communication is lost, the dashboard labels the previous snapshot as stale and disables mission submission.
+
+**Verified dashboard run:** the browser displayed the live positions and battery levels of three simulated robots, accepted missions selected on the map, and showed ten completed missions. During a failure experiment, robot-2 went offline and the dashboard showed two of three robots connected. Its unfinished mission was requeued, assigned to robot-3 on attempt 2, and successfully completed. The mission table and recent events made the full recovery sequence visible without reading terminal logs.
+
+The dashboard routes, JavaScript syntax, and browser functionality with the ROS 2 simulation have been verified. The screenshot-based dashboard verification is manual; the automated suite covers the HTTP asset routes and fleet API, not browser interactions.
 
 ## Run tests
 
@@ -363,6 +389,7 @@ The `ros2-integration` CI job runs this same test inside `ros:jazzy-ros-base`, i
 | `fleet/ros2_controller.py` | ROS 2 adapter for mission submission, telemetry, command publishing, and completion handling |
 | `fleet/ros2_robot.py` | ROS 2 robot node with configurable identity and position, motion, heartbeat, and completion reporting |
 | `fleet/api.py` | Local HTTP endpoints sharing the controller's thread-safe fleet state |
+| `fleet/dashboard/` | Browser dashboard, canvas map, and REST API client |
 | `launch/fleet.launch.py` | One-command startup of the fleet controller and three independent robot processes |
 | `tests/` | Fleet, simulation, and HTTP API tests |
 | `tests/ros2_integration.py` | ROS 2 end-to-end mission completion and failover test |
@@ -378,4 +405,5 @@ The current implementation supports both a deterministic in-process simulation a
 - [x] Automated ROS 2 launch-based mission completion and failover test verified in Docker
 - [x] ROS 2 integration job verified in GitHub Actions
 - [x] REST API for mission management and fleet health verified with ROS 2 in Docker
-- [ ] Live fleet visualization and persistent storage
+- [x] Live fleet visualization, mission dispatch, and visible failover verified in browser with ROS 2
+- [ ] Persistent storage

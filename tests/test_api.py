@@ -74,6 +74,19 @@ class FleetAPITests(unittest.TestCase):
         self.assertEqual(self.request("/missions/missing")[0], 404)
         self.assertEqual(self.request("/missing")[0], 404)
 
+    def test_dashboard_assets(self):
+        for path, content_type, marker in [
+            ("/", "text/html", b"Fleet Operations"),
+            ("/dashboard.css", "text/css", b".map-frame"),
+            ("/dashboard.js", "text/javascript", b'await request("/fleet")'),
+        ]:
+            with urlopen(self.base_url + path, timeout=5) as response:
+                self.assertEqual(response.status, 200)
+                self.assertEqual(response.headers.get_content_type(), content_type)
+                self.assertIn(marker, response.read())
+        # The static-file handler must not expose arbitrary repository files.
+        self.assertEqual(self.request("/README.md")[0], 404)
+
 
 if __name__ == "__main__":
     unittest.main()
