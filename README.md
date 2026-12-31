@@ -135,6 +135,41 @@ docker run -it --rm --name ros2-fleet \
   -w /workspace ros:jazzy-ros-base bash
 ```
 
+### Quick launch: start the entire fleet with one command
+
+Inside `/workspace` in the container, load ROS 2 and run the launch file:
+
+```bash
+source /opt/ros/jazzy/setup.bash
+ros2 launch launch/fleet.launch.py
+```
+
+This starts the controller and three independent robot processes with the same identities and starting positions as the manual commands below. Their output appears in one terminal. The launch file uses ROS 2 `ExecuteProcess` actions so the existing Python modules do not need to be installed as a ROS package. Press Ctrl+C in the launch terminal to shut down the fleet. Use a separate terminal for mission submission and inspection (step 3 onward).
+
+**Verified sample output** (selected lines from the Docker-based ROS 2 Jazzy launch test):
+
+```text
+[INFO] [fleet_controller-1]: process started with pid [64376]
+[INFO] [robot_1-2]: process started with pid [64378]
+[INFO] [robot_2-3]: process started with pid [64380]
+[INFO] [robot_3-4]: process started with pid [64382]
+[fleet_controller-1] [INFO] [1798702446.262428254] [fleet_controller]: robot-1: ONLINE
+[fleet_controller-1] [INFO] [1798702447.261810087] [fleet_controller]: robot-3: ONLINE
+[fleet_controller-1] [INFO] [1798702447.262089712] [fleet_controller]: robot-2: ONLINE
+...
+[WARNING] [launch]: user interrupted with ctrl-c (SIGINT)
+[INFO] [robot_3-4]: process has finished cleanly [pid 64382]
+[INFO] [fleet_controller-1]: process has finished cleanly [pid 64376]
+[INFO] [robot_1-2]: process has finished cleanly [pid 64378]
+[INFO] [robot_2-3]: process has finished cleanly [pid 64380]
+```
+
+The four processes started with distinct process IDs, all three robots registered and published heartbeats, and the launcher shut all four processes down cleanly on Ctrl+C. Mission execution and failure recovery were verified separately using the manual launch method described below.
+
+Stop any manually started controller and robot processes before launching the fleet to avoid duplicate nodes. For the manual failover experiment in step 5, use the separate-terminal method below so you can stop a single robot independently.
+
+### Manual launch (alternative)
+
 Inside the container, load the ROS 2 environment and start the controller:
 
 ```bash
@@ -233,6 +268,7 @@ The CI workflow runs the transport-independent unit tests and local failover dem
 | `fleet/demo.py` | Reproducible mission failover demonstration |
 | `fleet/ros2_controller.py` | ROS 2 adapter for mission submission, telemetry, command publishing, and completion handling |
 | `fleet/ros2_robot.py` | ROS 2 robot node with configurable identity and position, motion, heartbeat, and completion reporting |
+| `launch/fleet.launch.py` | One-command startup of the fleet controller and three independent robot processes |
 | `tests/` | Fleet and simulation unit tests |
 
 ## Scope and roadmap
@@ -242,6 +278,7 @@ The current implementation supports both a deterministic in-process simulation a
 - [x] Fleet scheduling, heartbeat monitoring, and deterministic failure simulation
 - [x] ROS 2 communication using independent fleet controller and robot nodes
 - [x] Mission completion and automatic robot failover verified across ROS 2 processes
-- [ ] Automated multi-node launch and ROS 2 integration tests
+- [x] One-command ROS 2 fleet launch and clean shutdown verified in Docker
+- [ ] Automated ROS 2 integration tests
 - [ ] REST API for mission management and fleet health
 - [ ] Live fleet visualization and persistent storage
