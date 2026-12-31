@@ -456,6 +456,16 @@ PY
 
 This is a single-controller design, not a replicated database or multi-leader scheduler. Storage backups, lifecycle/retention, and migrations are future work. The controller makes a copy of small in-memory registries to support rollback; this and synchronous telemetry writes would need optimization at production fleet scale. Robot processes themselves are simulated and reset their positions if restarted; freshness is established by new telemetry rather than assuming the persisted position is current.
 
+### Persistence testing and interview preparation
+
+The dedicated [persistence testing guide](docs/persistence-testing.md) documents the design, step-by-step test procedures, actual evidence, and interview questions. It distinguishes Python unit/API tests, ROS 2 crash recovery, and Docker container recreation.
+
+| Verification | Result | Evidence |
+| --- | --- | --- |
+| Python unit, API, and persistence tests | 21 passed | [Test output](docs/evidence/python-tests.txt) |
+| ROS 2 controller crash and robot failover | 2 passed in 60.532 seconds | [Test output](docs/evidence/sqlite-recovery.txt) |
+| Docker volume persistence | Completed mission restored after container removal and recreation | [Terminal output](docs/evidence/docker-volume-persistence.txt) |
+
 ## Run tests
 
 ```bash

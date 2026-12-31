@@ -1,0 +1,53 @@
+Python unit/API/persistence tests — December 31, 2026
+Command: python3 -m unittest discover -s tests -v
+
+test_dashboard_assets (test_api.FleetAPITests) ... 127.0.0.1 - - [31/Dec/2026 01:09:05] "GET / HTTP/1.1" 200 -
+127.0.0.1 - - [31/Dec/2026 01:09:05] "GET /dashboard.css HTTP/1.1" 200 -
+127.0.0.1 - - [31/Dec/2026 01:09:05] "GET /dashboard.js HTTP/1.1" 200 -
+127.0.0.1 - - [31/Dec/2026 01:09:05] "GET /README.md HTTP/1.1" 404 -
+ok
+test_health_and_fleet_snapshot (test_api.FleetAPITests) ... 127.0.0.1 - - [31/Dec/2026 01:09:05] "GET /health HTTP/1.1" 200 -
+127.0.0.1 - - [31/Dec/2026 01:09:05] "GET /robots HTTP/1.1" 200 -
+127.0.0.1 - - [31/Dec/2026 01:09:05] "GET /fleet HTTP/1.1" 200 -
+ok
+test_idempotency_and_conflict (test_api.FleetAPITests) ... 127.0.0.1 - - [31/Dec/2026 01:09:06] "POST /missions HTTP/1.1" 202 -
+127.0.0.1 - - [31/Dec/2026 01:09:06] "POST /missions HTTP/1.1" 202 -
+127.0.0.1 - - [31/Dec/2026 01:09:06] "POST /missions HTTP/1.1" 409 -
+ok
+test_invalid_request_and_missing_mission (test_api.FleetAPITests) ... 127.0.0.1 - - [31/Dec/2026 01:09:06] "POST /missions HTTP/1.1" 400 -
+127.0.0.1 - - [31/Dec/2026 01:09:06] "POST /missions HTTP/1.1" 400 -
+127.0.0.1 - - [31/Dec/2026 01:09:06] "GET /missions/missing HTTP/1.1" 404 -
+127.0.0.1 - - [31/Dec/2026 01:09:06] "GET /missing HTTP/1.1" 404 -
+ok
+test_persisted_http_submission_survives_restart (test_api.FleetAPITests) ... 127.0.0.1 - - [31/Dec/2026 01:09:07] "POST /missions HTTP/1.1" 202 -
+127.0.0.1 - - [31/Dec/2026 01:09:07] "GET /missions/durable HTTP/1.1" 200 -
+127.0.0.1 - - [31/Dec/2026 01:09:07] "POST /missions HTTP/1.1" 202 -
+127.0.0.1 - - [31/Dec/2026 01:09:07] "POST /missions HTTP/1.1" 409 -
+127.0.0.1 - - [31/Dec/2026 01:09:07] "GET /missions HTTP/1.1" 200 -
+ok
+test_storage_error_returns_service_unavailable (test_api.FleetAPITests) ... 127.0.0.1 - - [31/Dec/2026 01:09:07] "POST /missions HTTP/1.1" 503 -
+ok
+test_submit_and_read_shared_mission_state (test_api.FleetAPITests) ... 127.0.0.1 - - [31/Dec/2026 01:09:08] "POST /missions HTTP/1.1" 202 -
+127.0.0.1 - - [31/Dec/2026 01:09:08] "GET /missions/delivery-001 HTTP/1.1" 200 -
+127.0.0.1 - - [31/Dec/2026 01:09:08] "GET /missions/delivery-001 HTTP/1.1" 200 -
+127.0.0.1 - - [31/Dec/2026 01:09:08] "GET /missions HTTP/1.1" 200 -
+ok
+test_concurrent_mission_retries (test_core.FleetTests) ... ok
+test_failover_and_stale_completion (test_core.FleetTests) ... ok
+test_idempotency (test_core.FleetTests) ... ok
+test_low_battery_is_not_eligible (test_core.FleetTests) ... ok
+test_nearest_available_robot (test_core.FleetTests) ... ok
+test_queue_waits_when_all_busy (test_core.FleetTests) ... ok
+test_database_failure_rolls_back_memory (test_persistence.PersistenceTests) ... ok
+test_full_history_is_durable_and_recent_events_are_bounded (test_persistence.PersistenceTests) ... ok
+test_restart_recovery (test_persistence.PersistenceTests) ... ok
+test_motion_and_failover (test_simulator.SimulationTests) ... ok
+test_robot_moves_without_overshooting (test_simulator.SimulationTests) ... ok
+test_create_and_update (test_storage.StorageTests) ... ok
+test_reopen_preserves_data (test_storage.StorageTests) ... ok
+test_transaction_rolls_back (test_storage.StorageTests) ... ok
+
+----------------------------------------------------------------------
+Ran 21 tests in 3.897s
+
+OK
