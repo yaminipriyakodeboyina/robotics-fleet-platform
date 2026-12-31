@@ -21,26 +21,36 @@ A Python prototype of a fault-tolerant, thread-safe robotics fleet control plane
 
 ```mermaid
 flowchart LR
-    Client[Mission submission] -->|submit| Fleet
-    subgraph Fleet[Fleet control plane]
-        Scheduler[Nearest eligible robot scheduler]
-        Health[Heartbeat monitoring and failover]
-        State[(In-memory robot and mission registries)]
-        Events[Timestamped event log]
-        Health -->|Requeue mission| Scheduler
-        Scheduler <--> State
-        Health <--> State
-        Scheduler --> Events
-        Health --> Events
+    Dashboard["Browser fleet dashboard"] <-->|"GET /fleet; POST /missions"| API
+    Client["HTTP client / curl"] <-->|"REST requests and responses"| API
+    CLI["ROS 2 CLI"] -->|Mission request| Adapter
+    subgraph ControllerProcess["Fleet controller process"]
+        API["REST API - localhost:8000"]
+        Adapter[ROS 2 controller node]
+        subgraph Fleet[Shared Fleet control plane]
+            Scheduler[Nearest eligible robot scheduler]
+            Health[Heartbeat monitoring and failover]
+            State[(In-memory robot and mission registries)]
+            Events[Timestamped event log]
+            Health -->|Requeue mission| Scheduler
+            Scheduler <--> State
+            Health <--> State
+            Scheduler --> Events
+            Health --> Events
+        end
+        API <--> Fleet
+        Adapter <--> Fleet
     end
-    subgraph Sim[Local 2D simulator]
+    subgraph Sim[Independent simulated ROS 2 robot nodes]
         R1[Robot 1]
         R2[Robot 2]
         R3[Robot 3]
     end
-    Sim -->|Heartbeat and completion| Fleet
-    Fleet -->|Current mission command| Sim
+    Sim -->|ROS 2 telemetry and completions| Adapter
+    Adapter -->|ROS 2 mission commands| Sim
 ```
+
+The diagram shows the distributed deployment with the optional browser dashboard and API enabled. The deterministic local simulator uses the same `Fleet` control plane directly, without ROS 2 or HTTP.
 
 ### Engineering decisions
 
@@ -103,10 +113,16 @@ The ROS 2 adapters reuse the same `Fleet` and `SimRobot` classes as the local si
 flowchart LR
     Launcher["ROS 2 Launch: fleet.launch.py"]
     CLI["ROS 2 CLI: submit mission"] --> Requests["/fleet/mission_requests"]
-    Requests --> Controller[Fleet controller node]
-    Controller <--> Core[Fleet scheduler and state]
-    HTTPClient[HTTP client] --> API["Local REST API: optional"]
-    API <--> Core
+    Requests --> Controller
+    Dashboard["Browser fleet dashboard"] <-->|"GET /fleet every 1 s; POST /missions"| API
+    HTTPClient["HTTP client / curl"] <-->|"GET /robots; GET /missions; GET /health"| API
+    subgraph ControllerProcess["Fleet controller process"]
+        Controller[Fleet controller node]
+        Core[Fleet scheduler and shared state]
+        API["Optional local REST API - port 8000"]
+        Controller <--> Core
+        API <--> Core
+    end
     subgraph Robots[Independent ROS 2 robot processes]
         R1[Robot 1]
         R2[Robot 2]
@@ -118,13 +134,13 @@ flowchart LR
     Telemetry --> Controller
     Robots --> Completions["/fleet/completions"]
     Completions --> Controller
-    Launcher -. starts and stops .-> Controller
+    Launcher -. starts and stops .-> ControllerProcess
     Launcher -. starts and stops .-> Robots
 ```
 
 The launch file manages the lifecycle of the four processes. The ROS 2 CLI is a separate client used to submit missions after those processes are running. Dashed arrows represent process orchestration; solid arrows represent runtime data flow.
 
-When enabled, the HTTP server runs in a separate thread inside the fleet controller process, reading and updating the same `Fleet` instance as the ROS 2 callbacks. It does not launch a second scheduler or create a separate mission registry.
+When enabled, the HTTP server serves the dashboard and REST endpoints. The dashboard polls `GET /fleet` once per second and sends `POST /missions` when an operator submits work. The HTTP server runs in a separate thread inside the fleet controller process, reading and updating the same `Fleet` instance as the ROS 2 callbacks. It does not launch a second scheduler or create a separate mission registry. All available REST endpoints are listed in the API section below.
 
 | Topic | Publisher | Subscriber | Payload |
 | --- | --- | --- | --- |
