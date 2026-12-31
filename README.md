@@ -93,7 +93,7 @@ The mission lifecycle is intentionally small: a queued mission becomes assigned 
 ```mermaid
 stateDiagram-v2
     [*] --> QUEUED: submit mission
-    QUEUED --> ASSIGNED: select robot; attempt += 1
+    QUEUED --> ASSIGNED: select robot and increment attempt
     ASSIGNED --> COMPLETED: matching completion
     ASSIGNED --> QUEUED: robot timeout or controller restart
     COMPLETED --> [*]
