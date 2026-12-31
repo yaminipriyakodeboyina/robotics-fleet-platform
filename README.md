@@ -337,6 +337,20 @@ The browser loads its HTML, CSS, and JavaScript from the same HTTP server. JavaS
 
 The dashboard routes, JavaScript syntax, and browser functionality with the ROS 2 simulation have been verified. The screenshot-based dashboard verification is manual; the automated suite covers the HTTP asset routes and fleet API, not browser interactions.
 
+### Demo & failure recovery
+
+**Live mission execution** — Robot 2 has been assigned a mission to `(24, 16)`. The fleet map shows its observed position and route to the destination, while the mission table records attempt 1.
+
+![Live fleet dashboard showing robot-2 executing an assigned mission](docs/evidence/active-mission.jpg)
+
+**Fleet health during failure** — In a separate demo run, ten missions completed and the dashboard shows that robot-2 is offline, with two robots still online.
+
+![Fleet overview with two online robots, one offline robot, and ten completed missions](docs/evidence/fleet-overview.png)
+
+**Automatic failover** — The same demo's event feed records robot-2 going offline, its active mission being requeued, and robot-3 completing the reassigned mission on attempt 2.
+
+![Mission history and event feed showing robot-2 failure and successful reassignment to robot-3](docs/evidence/mission-failover.png)
+
 ## Run tests
 
 ```bash
